@@ -27,10 +27,11 @@ class SamplingProfile:
     temperature: float
     top_p: float
     presence_penalty: float
-    top_k: int = 20
+    # Not chosen per profile: the values both Runtimes' model configs pin.
+    top_k: int = int(RUNTIME_PINNED["top_k"])
     """No effect at temperature 0."""
-    min_p: float = 0.0
-    repeat_penalty: float = 1.0
+    min_p: float = RUNTIME_PINNED["min_p"]
+    repeat_penalty: float = RUNTIME_PINNED["repeat_penalty"]
     seed: int = SEED
 
     def request_fields(self) -> dict[str, Any]:
