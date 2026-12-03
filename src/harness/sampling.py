@@ -1,9 +1,8 @@
 """Sampling profiles: the decoding settings pinned identically on every Runtime.
 
-Each Runtime has its own defaults for everything a request leaves out, so a
-comparison that sets only ``temperature`` is not controlled. A Sampling
-profile sets every setting explicitly, with every question, and is recorded
-in the Run configuration. Why, and why ``vendor`` is the default: ADR-0003.
+A Sampling profile sets every setting explicitly, with every question, and
+is recorded in the Run configuration. Why, and why ``vendor`` is the
+default: ADR-0003.
 
 ``top_k``, ``min_p`` and ``repeat_penalty`` are not part of the OpenAI API.
 LocalAI takes them per request; Ollama's OpenAI-compatible endpoint ignores
@@ -42,10 +41,7 @@ class SamplingProfile:
 
 
 VENDOR = SamplingProfile("vendor", temperature=1.0, top_p=0.95, presence_penalty=1.5)
-"""Qwen's recommendation for Qwen3.5 on reasoning tasks, the same in both Thinking modes.
-
-The default: the vendor warns that greedy decoding makes Thinking mode repeat itself endlessly.
-"""
+"""Qwen's recommendation for Qwen3.5 on reasoning tasks, the same in both Thinking modes; the default (ADR-0003)."""
 
 GREEDY = SamplingProfile("greedy", temperature=0.0, top_p=1.0, presence_penalty=0.0)
 """Deterministic decoding, kept for the pilot that compares it with ``vendor``."""

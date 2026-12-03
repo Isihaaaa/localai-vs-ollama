@@ -64,7 +64,7 @@ asks both Runtimes the first 50 GSM8K test problems (`--start N` picks the first
 
 Thinking mode and Sampling profile go into the run id and the result file name, so different settings never resume or overwrite each other.
 
-**Pilot before the full run:** 50 problems, Thinking mode on, one Runtime, `vendor` against `greedy`. On LocalAI `vendor` had clearly fewer truncated answers, so it stays the default (results and reasoning in [ADR-0003](docs/adr/0003-pinned-sampling-profiles.md)):
+**Pilot before the full-split runs:** 50 problems, Thinking mode on, one Runtime, `vendor` against `greedy`. Its results decided the default ([ADR-0003](docs/adr/0003-pinned-sampling-profiles.md)):
 
 ```powershell
 uv run harness gsm8k --subset 50 --runtime localai --sampling vendor
