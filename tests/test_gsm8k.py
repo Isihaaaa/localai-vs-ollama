@@ -55,7 +55,7 @@ def test_a_subset_cannot_be_larger_than_the_split() -> None:
 
 
 def test_without_options_the_full_split_is_selected() -> None:
-    assert select_problems(total=1319) == (list(range(1319)), "full")
+    assert select_problems(total=1319) == (list(range(1319)), "full-split")
 
 
 def test_a_subset_is_selected_by_its_size() -> None:

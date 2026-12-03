@@ -254,7 +254,7 @@ def run_benchmark(
     Runtimes, Thinking mode, Sampling profile and the exact prompts), so rerunning the same
     command resumes it. Runtimes are queried one after the other and each
     unloads the model before the next starts. Returns the path of the result
-    file. ``selection`` names which problems were picked (``full``,
+    file. ``selection`` names which problems were picked (``full-split``,
     ``subset-500``, ``range-0-49``) for the result file.
 
     ``progress`` receives one human-readable line per question, retry and

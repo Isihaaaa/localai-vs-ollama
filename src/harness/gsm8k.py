@@ -79,7 +79,7 @@ def select_problems(
             raise ValueError("Pick either a subset or a range (start/count), not both")
         return subset_indices(total, subset), f"subset-{subset}"
     if start is None and count is None:
-        return list(range(total)), "full"
+        return list(range(total)), "full-split"
     first = start or 0
     end = total if count is None else min(first + count, total)
     if not 0 <= first < end:
