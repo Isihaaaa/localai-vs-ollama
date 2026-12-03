@@ -1,0 +1,9 @@
+# Pinned Sampling profiles, with the vendor's recommendation as the default
+
+Every request on every Runtime carries the same, fully pinned Sampling profile, and `vendor`, Qwen's recommendation for Qwen3.5 on reasoning tasks (`temperature 1.0, top_p 0.95, top_k 20, min_p 0.0, presence_penalty 1.5, repeat_penalty 1.0`, fixed seed), is the default. Pinning only `temperature` was not a controlled comparison: everything a request left out fell back to each Runtime's own defaults, and with Thinking mode on Ollama got stuck repeating itself while LocalAI did not. We chose `vendor` over the obvious, deterministic `greedy` (temperature 0) because the vendor warns that greedy decoding makes Thinking mode repeat itself endlessly, and our pilot agreed: on a 50-problem Subset, Thinking mode on, LocalAI, `vendor` got 47 correct with 0 Truncated answers in 44 minutes, `greedy` 44 correct with 5 Truncated answers in 111 minutes. A Truncated answer is scored as wrong, so a profile that loops costs accuracy, not just time. `max_tokens` stays at 12,000 within the 16k Context window: the longest genuine solution took about 5,200 tokens, and a loop never ends, so a larger budget only costs time.
+
+## Consequences
+
+- `top_k`, `min_p` and `repeat_penalty` are not OpenAI API fields and Ollama's OpenAI-compatible endpoint ignores them in a request, so they are also pinned in both Runtimes' model configs, and every profile must use those same values. A test keeps the places in step.
+- With `vendor` sampling a run is repeatable only as far as a Runtime honours the seed, so a verification run on the other Runtime confirms results statistically, not answer by answer.
+- The pilot ran on LocalAI only. That Ollama honours the pinned values and the Thinking mode switch is not yet verified: rerun the pilot there with `vendor`, in both Thinking modes, before relying on Ollama results.

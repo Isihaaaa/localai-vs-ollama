@@ -3,7 +3,7 @@
 Each Runtime has its own defaults for everything a request leaves out, so a
 comparison that sets only ``temperature`` is not controlled. A Sampling
 profile sets every setting explicitly, with every question, and is recorded
-in the Run configuration (decided in #4).
+in the Run configuration. Why, and why ``vendor`` is the default: ADR-0003.
 
 ``top_k``, ``min_p`` and ``repeat_penalty`` are not part of the OpenAI API.
 LocalAI takes them per request; Ollama's OpenAI-compatible endpoint ignores

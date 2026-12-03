@@ -72,6 +72,18 @@ _Avoid_: reasoning, CoT, thinking (alone)
 A named set of every decoding setting (temperature, top_p, top_k, min_p, presence and repeat penalty, seed), pinned identically on every Runtime so none falls back to its own defaults: `vendor` (the model vendor's recommendation, the default) or `greedy` (temperature 0).
 _Avoid_: generation settings, sampling parameters, temperature (alone)
 
+**Reasoned answer** (HU: gondolkodó válasz):
+An answer in which reasoning was actually observed. An observed fact, kept apart from the requested Thinking mode, that shows whether a Runtime honoured the switch: with Thinking mode off there should be none.
+_Avoid_: thinking answer, Thinking mode (for what was observed)
+
+**Truncated answer** (HU: levágott válasz):
+An answer the Runtime stopped at the token limit before the model finished. Reported as its own count, and scored as wrong even when the cut-off text holds the right number.
+_Avoid_: incomplete answer, timeout, failed question (that is a request that got no answer at all)
+
+**Subset** (HU: részhalmaz):
+A fixed selection of N problems from a Benchmark's split, the same on every machine, where a smaller Subset is always part of a larger one. A run's problem selection is labelled `full-split` (the whole split), `subset-N` (a Subset) or `range-a-b` (a contiguous range, which is not a Subset).
+_Avoid_: sample (that word belongs to Sample system), slice, `full` (that is a Run preset)
+
 **Run configuration** (HU: mérési konfiguráció):
 All fixed parameters of one run: Model file, Runtime (or Reference model), Hardware profile, Thinking mode, Sampling profile, Context window, and the Benchmark or Agent task.
 _Avoid_: setup, run, settings
