@@ -6,4 +6,4 @@ Every request on every Runtime carries the same, fully pinned Sampling profile, 
 
 - `top_k`, `min_p` and `repeat_penalty` are not OpenAI API fields and Ollama's OpenAI-compatible endpoint ignores them in a request, so they are also pinned in both Runtimes' model configs, and every profile must use those same values. A test keeps the places in step.
 - With `vendor` sampling a run is repeatable only as far as a Runtime honours the seed, so a verification run on the other Runtime confirms results statistically, not answer by answer.
-- The pilot ran on LocalAI only. That Ollama honours the pinned values and the Thinking mode switch is not yet verified: rerun the pilot there with `vendor`, in both Thinking modes, before relying on Ollama results.
+- The `vendor` against `greedy` pilot ran on LocalAI only. The same 50-problem Subset was later run with `vendor` on both Runtimes in both Thinking modes: Ollama, which had looped with only `temperature` pinned, got 47 correct with 0 Truncated answers with Thinking mode on, the same three problems wrong as LocalAI. With Thinking mode off neither Runtime gave a Reasoned answer, so both honour the switch.
