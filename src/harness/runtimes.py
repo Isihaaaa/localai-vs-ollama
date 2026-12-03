@@ -16,8 +16,8 @@ from harness.sampling import SamplingProfile
 # Set by the Runtimes' model configs (docker/localai/*.yaml `context_size`,
 # docker/ollama/Modelfile `num_ctx`); kept here so result files record it.
 CONTEXT_WINDOW = 16_384
-# Room for the reasoning within the 16k Context window. Kept at 12k (#4): a genuine
-# solution took ~5.2k at most, and a reasoning loop never ends, so more only costs time.
+# Room for the reasoning within the 16k Context window. Kept at 12k (ADR-0003): the longest
+# correct solution in the pilots took ~8.6k, and a reasoning loop never ends.
 MAX_TOKENS = 12_000
 
 
