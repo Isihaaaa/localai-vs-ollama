@@ -4,13 +4,13 @@ Chat goes through ``/v1/chat/completions`` on both. Version and model
 unloading use each Runtime's own endpoints.
 """
 
-import re
 from abc import ABC, abstractmethod
 from enum import StrEnum
 from typing import Any
 
 import httpx
 
+from harness.answers import THINK_BLOCK
 from harness.sampling import SamplingProfile
 
 # Set by the Runtimes' model configs (docker/localai/*.yaml `context_size`,
@@ -19,8 +19,6 @@ CONTEXT_WINDOW = 16_384
 # Room for the reasoning within the 16k Context window. Kept at 12k (#4): a genuine
 # solution took ~5.2k at most, and a reasoning loop never ends, so more only costs time.
 MAX_TOKENS = 12_000
-# A thinking block, closed or cut off at the token limit.
-_THINK_BLOCK = re.compile(r"<think>(.*?)(?:</think>|\Z)", re.DOTALL)
 
 
 class ThinkingMode(StrEnum):
@@ -164,5 +162,5 @@ def has_reasoning(response: dict[str, Any]) -> bool:
     message = response["choices"][0]["message"]
     separate = str(message.get("reasoning") or message.get("reasoning_content") or "")
     # With thinking off, Qwen-style chat templates can still emit an empty <think></think>.
-    inline = _THINK_BLOCK.search(str(message.get("content") or ""))
+    inline = THINK_BLOCK.search(str(message.get("content") or ""))
     return bool(separate.strip()) or bool(inline and inline.group(1).strip())
