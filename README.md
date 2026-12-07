@@ -91,6 +91,27 @@ Such runs can take all night, so:
 - **Retries:** connection drops and HTTP 408/429/5xx are retried after 10, 30 and 90 seconds. A timeout is retried only once: with a fixed seed a model that does not finish within the request timeout usually does not finish on the next attempt either. A question that still fails is recorded as failed (it counts as incorrect) and the run goes on; resuming asks failed questions again. If a Runtime stays unreachable, the run stops and keeps its progress.
 - **What is committed:** `results/<machine-id>/<start time>-gsm8k-qwen3.5-9b-thinking-<on|off>-<sampling profile>.json` holds the Run configuration (Model file, Thinking mode, Sampling profile with every setting, Context window, which problems) and per-Runtime aggregates and a checksum over the raw responses. The aggregates are: correct, failed (with their errors), truncated, retries, accuracy, token counts, throughput, and the cold model load time (the first load of the run, since a resumed run can find the model still in memory). *Truncated* counts answers cut off at the token limit (`finish_reason: "length"`), typically a Thinking mode that used up its budget or got stuck in a loop. They are reported next to accuracy and **count as wrong**, even when the cut-off text happens to contain the right number: the user got no answer. *Retries* counts attempts beyond the first, so a flaky night shows up in the results. The raw responses and the journal stay in the git-ignored `runs/`. To verify the checksum, take the answered questions in index order and hash the lines `<index> <sha256 of runs/…/<runtime>/<index>.json>\n` with sha256. The checksum only proves that the local raw responses are the ones the aggregates were computed from. It does not prove reproducibility: rerunning gives different bytes, if only because responses carry an `id` and a `created` time.
 
+### Unattended nights (Windows)
+
+Each night's measurements are a plain list of harness commands in `scripts/nights/night-<n>.ps1`. One command registers a one-shot Task Scheduler task that runs a night script:
+
+```powershell
+.\scripts\nights\Register-Night.ps1 -Night night-1 -StopAt 08:00
+```
+
+This starts at the next 00:00 (`-At 22:30` or a date and time to change it) and stops at the next 08:00 after the start. The night script:
+
+- keeps the machine from sleeping until it ends (the screen may turn off);
+- starts Docker Desktop if needed, runs `docker compose up -d` and waits up to 30 minutes for `harness doctor` to pass;
+- runs the commands one after another, each with its own log in `runs/logs/<night>-<start time>/`, plus `night.log` with start, end and exit code of every command and a summary. A failing command is logged and the next one runs;
+- at `-StopAt`, kills the running command and skips the rest. Every answer is already journaled, so only the question in progress is lost: run the same night script again (`.\scripts\nights\night-1.ps1`) to resume.
+
+Before you leave it:
+
+- **Plug the laptop in.** The task does not stop when it goes on battery, but a night on battery will not last.
+- **Stay signed in and leave the lid open**, or set "When I close the lid" to "Do nothing" for "Plugged in". The task runs in your session because Docker Desktop does. Blocking idle sleep does not prevent sleep when the lid is closed.
+- Check it with `Get-ScheduledTask -TaskPath '\localai-vs-ollama\'`. Remove it with `Unregister-ScheduledTask -TaskPath '\localai-vs-ollama\' -TaskName 'localai-vs-ollama night-1'`.
+
 ### Troubleshooting
 
 - **The GPU is not used:** run `docker compose logs localai ollama` and look for CUDA in the output. Re-check the `nvidia-smi` test above.
