@@ -1,0 +1,71 @@
+{
+  "schema_version": 2,
+  "kind": "benchmark-run",
+  "run_id": "gsm8k-qwen3.5-9b-c1b9c7d19c14",
+  "started_at": "2026-12-03T14:43:21.677610+00:00",
+  "model": "qwen3.5-9b",
+  "model_file": {
+    "name": "Qwen3.5-9B-Q4_K_M.gguf",
+    "sha256": "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8"
+  },
+  "thinking_mode": "on",
+  "sampling": {
+    "profile": "vendor",
+    "temperature": 1.0,
+    "top_p": 0.95,
+    "presence_penalty": 1.5,
+    "top_k": 20,
+    "min_p": 0.0,
+    "repeat_penalty": 1.0,
+    "seed": 20261119
+  },
+  "context_window": 16384,
+  "benchmark": {
+    "name": "gsm8k",
+    "questions": 50,
+    "selection": "subset-50"
+  },
+  "machine": {
+    "machine_id": "nvidia-geforce-rtx-3080-laptop-gpu-3908f7de",
+    "os": "Windows 11 (10.0.26300)",
+    "cpu": "AMD Ryzen 9 5900HX with Radeon Graphics",
+    "memory_gb": 63,
+    "gpus": [
+      {
+        "name": "NVIDIA GeForce RTX 3080 Laptop GPU",
+        "vram_mb": 16384,
+        "driver": "591.44"
+      }
+    ],
+    "script_version": "0.1.0",
+    "script_commit": "2744173",
+    "platform": "windows-nvidia",
+    "runtime_path": "docker",
+    "model_memory_gb": 16.0,
+    "hardware_tier": "M",
+    "runtime_versions": {
+      "ollama": "0.40.16"
+    }
+  },
+  "results": [
+    {
+      "runtime": "ollama",
+      "answered": 50,
+      "correct": 47,
+      "failed": 0,
+      "retries": 0,
+      "truncated": 0,
+      "reasoned": 50,
+      "accuracy": 0.94,
+      "failures": [],
+      "raw_responses_sha256": "1982a16150d33bede79e4de7d3e25d18480bd9d3048d6763b6541b7494862e47",
+      "performance": {
+        "load_seconds": 62.45,
+        "generation_seconds": 2458.489,
+        "prompt_tokens": 5183,
+        "completion_tokens": 110773,
+        "tokens_per_second": 45.06
+      }
+    }
+  ]
+}

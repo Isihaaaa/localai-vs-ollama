@@ -3,6 +3,7 @@ from decimal import Decimal
 import pytest
 
 from harness.answers import extract_answer, is_correct
+from harness.runtimes import has_reasoning
 
 
 def test_reads_the_explicit_answer_line() -> None:
@@ -62,3 +63,13 @@ def test_a_different_value_is_incorrect() -> None:
 
 def test_no_extractable_answer_is_incorrect() -> None:
     assert not is_correct(None, Decimal(18))
+
+
+def test_scoring_and_the_reasoned_count_agree_on_what_an_unclosed_thinking_block_is() -> None:
+    # A truncated response stops inside its thinking block. Scoring must not
+    # read an answer from it, and the same text must count as reasoning.
+    content = "<think>5 * 3 = 15, so the eggs cost 15.\nAnswer: 15"
+    response = {"choices": [{"message": {"content": content}, "finish_reason": "length"}]}
+
+    assert extract_answer(content) is None
+    assert has_reasoning(response)
