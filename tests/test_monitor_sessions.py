@@ -303,3 +303,64 @@ def test_a_line_being_written_is_read_once_it_is_complete(tmp_path: Path) -> Non
     with events.open("a", encoding="utf-8") as file:
         file.write(line[20:] + "\n")
     assert reader.summaries()[0]["progress"]["done"] == 1
+
+
+def test_the_running_item_lists_the_phases_it_has_gone_through(tmp_path: Path) -> None:
+    clock = Clock(START)
+    session = agent_kind_session(tmp_path, clock)
+    session.event("item_started", configuration="sonnet", item="repeat-0")
+    session.event("item_phase", configuration="sonnet", item="repeat-0", phase="generation")
+    session.event("item_phase", configuration="sonnet", item="repeat-0", phase="test execution")
+    session.event("item_phase", configuration="sonnet", item="repeat-0", phase="test execution", done=2, total=5)
+    session.sample(lambda: {})
+
+    detail = store(tmp_path, clock).detail("agent-pilot-1")
+
+    assert detail is not None
+    assert detail["running"]["phases"] == ["generation", "test execution"]
+    assert detail["running"]["phase"]["done"] == 2
+
+
+@pytest.mark.parametrize(
+    ("event", "text", "warn"),
+    [
+        ({"type": "session_started"}, "Session started", False),
+        ({"type": "configuration_started", "configuration": "localai", "runtime_version": "v4.1"},
+         "Started localai (v4.1)", False),
+        ({"type": "model_loaded", "configuration": "localai", "model": "m", "seconds": 9.5},
+         "localai: loaded m in 9.5 s", False),
+        ({"type": "item_finished", "configuration": "localai", "item": "7", "seconds": 61.2,
+          "metrics": {"correct": False, "truncated": True}},
+         "localai #7: 61.2 s, wrong, truncated", False),
+        ({"type": "item_finished", "configuration": "localai", "item": "7", "seconds": 1.0, "metrics": {"correct": True}},
+         "localai #7: 1.0 s, correct", False),
+        ({"type": "item_retried", "configuration": "ollama", "item": "2", "attempt": 1, "reason": "HTTP 500",
+          "wait_seconds": 10.0}, "ollama #2: attempt 1 failed (HTTP 500), retrying in 10 s", True),
+        ({"type": "item_failed", "configuration": "ollama", "item": "2", "error": "HTTP 500", "attempts": 4},
+         "ollama #2 failed after 4 attempts: HTTP 500", True),
+        ({"type": "runtime_unreachable", "runtime": "ollama", "error": "refused", "wait_seconds": 30.0},
+         "ollama unreachable (refused), retrying in 30 s", True),
+        ({"type": "rate_limited", "configuration": "claude-api", "seconds": 12.0},
+         "claude-api: rate limited, waiting 12 s", True),
+        ({"type": "session_ended", "reason": "completed", "result": "r.json"}, "Session completed: r.json", False),
+        ({"type": "session_ended", "reason": "interrupted"}, "Session stopped with Ctrl+C", True),
+        ({"type": "session_ended", "reason": "runtime_lost", "detail": "gone"},
+         "Session stopped after losing the Runtime: gone", True),
+        ({"type": "something_new", "x": 1}, "something_new x=1", False),
+    ],
+)
+def test_events_read_as_plain_lines(event: dict[str, Any], text: str, warn: bool) -> None:
+    from harness.monitor.sessions import describe_event
+
+    assert describe_event(event) == (text, warn)
+
+
+def test_the_detail_carries_the_event_log_newest_first(tmp_path: Path) -> None:
+    contract_run(FakeRuntimes(), tmp_path)
+    detail = SessionStore(tmp_path / "runs", tmp_path / "results").summaries()[0]
+    full = SessionStore(tmp_path / "runs", tmp_path / "results").detail(detail["id"])
+
+    assert full is not None
+    assert full["log"][0]["text"].startswith("Session completed")
+    assert full["log"][-1]["text"] == "Session started"
+    assert {"t", "text", "warn"} <= set(full["log"][0])

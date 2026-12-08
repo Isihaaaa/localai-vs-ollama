@@ -17,8 +17,10 @@ Claude takes no sampling settings (temperature and the like return a 400), so a 
 run records the API defaults as its ``vendor`` profile and sends none of them.
 """
 
+import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from harness.benchmark import BenchmarkQuestion
@@ -71,15 +73,34 @@ class ReferenceModel:
         return (input_tokens * self.input_usd_per_mtok + output_tokens * self.output_usd_per_mtok) / 1_000_000
 
 
-# Prices: Anthropic first-party API, cached 2026-11-03; check platform.claude.com/pricing before a run.
+PRICES_FILE = Path(__file__).with_name("reference_prices.toml")
+"""The models' prices with the date they were taken; check them before a run."""
+_PRICES = tomllib.loads(PRICES_FILE.read_text(encoding="utf-8"))
+PRICES_AS_OF = str(_PRICES["as_of"])
+
+
+def _priced(id: str, **switches: Any) -> ReferenceModel:
+    price = _PRICES["models"][id]
+    return ReferenceModel(id, float(price["input"]), float(price["output"]), **switches)
+
+
 REFERENCE_MODELS = {
     m.id: m
     for m in [
-        ReferenceModel("claude-sonnet-5-5", 2.00, 10.00, thinking_off={"type": "between_tools"}),
-        ReferenceModel("claude-haiku-5-5", 0.10, 0.50, thinking_off={"type": "disabled"}),
-        ReferenceModel("claude-opus-5-5", 4.00, 20.00, thinking_off=None, reasoning_efforts={ThinkingMode.OFF: "low"}),
+        _priced("claude-sonnet-5-5", thinking_off={"type": "between_tools"}),
+        _priced("claude-haiku-5-5", thinking_off={"type": "disabled"}),
+        _priced("claude-opus-5-5", thinking_off=None, reasoning_efforts={ThinkingMode.OFF: "low"}),
     ]
 }
+
+
+def session_settings(model: ReferenceModel) -> dict[str, Any]:
+    """The prices a reference run is costed with, for its Run plan's settings."""
+    return {
+        "prices_as_of": PRICES_AS_OF,
+        "input_usd_per_mtok": model.input_usd_per_mtok,
+        "output_usd_per_mtok": model.output_usd_per_mtok,
+    }
 
 
 class ClaudeReference(Runtime):

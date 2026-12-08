@@ -201,3 +201,46 @@ def test_the_charts_read_the_speed_result(tmp_path: Path) -> None:
         ("localai", 1), ("localai", 4), ("ollama", 1), ("ollama", 4)
     ]
     assert all(s.tokens_per_second > 0 for s in speed)
+
+
+def test_a_watched_speed_run_reports_load_samples_warm_up_and_rounds_as_work_items(tmp_path: Path) -> None:
+    from harness.measurement_session import MeasurementSession, read_jsonl
+    from harness.speed import plan
+
+    server = FakeServer()
+    http = client(server)
+    runtimes: list[Runtime] = [LocalAI(http, LOCALAI_URL), Ollama(http, OLLAMA_URL)]
+    configurations = plan(runtimes, MODEL, MODEL_FILE, levels=[1, 4], samples=2, max_tokens=512)
+    session = MeasurementSession.start(
+        tmp_path / "session",
+        session_id="speed",
+        kind="speed",
+        title="speed",
+        command="uv run harness speed",
+        machine_id=MACHINE.machine_id,
+        configurations=configurations,
+    )
+    measure(
+        runtimes, MODEL, MODEL_FILE, MACHINE, NOW, levels=[1, 4], samples=2,
+        instruments=Instruments(clock=ticking(), vram_mib=lambda: None, container_mib=lambda name: None),
+        session=session,
+    )
+
+    items = ["load-1", "load-2", "load-3", "warm-up", "x1-1", "x1-2", "x4-1", "x4-2"]
+    assert [(c.id, list(c.items)) for c in configurations] == [("localai", items), ("ollama", items)]
+    settings = configurations[0].settings
+    assert (settings["kind"], settings["runtime"], settings["thinking_mode"], settings["max_tokens"]) == (
+        "speed", "localai", "off", 512
+    )
+    events = read_jsonl(tmp_path / "session" / "events.jsonl")
+    finished = [(e["configuration"], e["item"]) for e in events if e["type"] == "item_finished"]
+    assert finished == [("localai", i) for i in items] + [("ollama", i) for i in items]
+    started = [(e["configuration"], e["item"]) for e in events if e["type"] == "item_started"]
+    assert started == finished
+    loads = [e for e in events if e["type"] == "model_loaded"]
+    assert len(loads) == 6 and all(e["seconds"] > 0 for e in loads)
+    assert [e["runtime_version"] for e in events if e["type"] == "configuration_started"] == ["1.0", "1.0"]
+    x4 = next(e for e in events if e["type"] == "item_finished" and e["item"] == "x4-1")
+    assert x4["metrics"]["requests"] == 4
+    assert x4["metrics"]["completion_tokens"] > 0
+    assert x4["seconds"] > 0

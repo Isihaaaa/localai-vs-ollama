@@ -2,18 +2,18 @@
 
 The Run monitor (`uv run harness watch`) shows running and past Measurement sessions on this machine. It never talks to the harness: the harness writes the files below, and the monitor only reads them ([ADR-0005](adr/0005-run-monitor-reads-a-file-contract.md)). Every kind of work that writes this contract shows up in the monitor without changes to the monitor.
 
-The harness side is `src/harness/measurement_session.py` (`MeasurementSession`), the monitor side `src/harness/monitor/`. `tests/test_session_contract.py` covers the contract written by `harness gsm8k` and `harness mmlu`; `tests/test_monitor_sessions.py` covers the reading, including a fake kind of work with phases and a cost metric.
+The harness side is `src/harness/measurement_session.py` (`MeasurementSession`), the monitor side `src/harness/monitor/`. `tests/test_session_contract.py` covers the contract written by `harness gsm8k`, `harness mmlu` and `harness reference`, `tests/test_speed.py` and `tests/test_features.py` the one written by `harness speed` and `harness features`; `tests/test_monitor_sessions.py` covers the reading, including a fake kind of work with phases and a cost metric.
 
 ## Model
 
-- A **Measurement session** is one start: one `harness gsm8k` command now, a Run preset later. It stays the same session across interruptions and resumes: starting the same command again appends to the same files.
+- A **Measurement session** is one start: one `harness gsm8k`, `mmlu`, `reference`, `speed` or `features` command now, a Run preset later. A resumable kind of work (`gsm8k`, `mmlu`, `reference`) stays the same session across interruptions and resumes: starting the same command again appends to the same files. Work that is not resumed (`speed`, `features`) starts a new session each time, and its `command` starts it again from the beginning.
 - A session has one or more **Run configurations**, each with its ordered **Work items**. A Work item is the smallest step that is retried and resumed on its own: a question, a HumanEval problem, a speed sample, a feature check, one repeat of an Agent task.
 - A Work item may report **phases** (generation → test execution; tool calls 12/50). The monitor shows them on the running item only; they are not steps of their own.
 - **Metrics** are an open bag per Work item. The monitor draws them generically: booleans are counted (`correct`, `truncated`, `reasoned`), numbers are summed (`prompt_tokens`, `completion_tokens`, `tool_calls`, `cost_usd`). A few names mean more: `correct` gives accuracy, `completion_tokens` over the item's `seconds` gives tok/s, and `cost_usd` turns on the API cost panel.
 
 ## Files
 
-All under `runs/MACHINE_ID/SESSION_ID/session/` (git-ignored, like the rest of `runs/`). For `gsm8k` and `mmlu` the session id is the run id, so the folder sits next to the run's journal and raw responses. Timestamps are ISO 8601 with a time zone.
+All under `runs/MACHINE_ID/SESSION_ID/session/` (git-ignored, like the rest of `runs/`). For `gsm8k`, `mmlu` and `reference` the session id is the run id, so the folder sits next to the run's journal and raw responses (Reference model runs under `runs/reference/`). For `speed` and `features` it is the start time and the kind, e.g. `20261212T220000Z-speed`. Timestamps are ISO 8601 with a time zone.
 
 ### `plan.json`: the Run plan
 
@@ -98,4 +98,13 @@ The result file gets a summary of the samples as `machine_state`: the number of 
 5. Never let a contract write stop the work: `MeasurementSession` already reports a failed write once and goes on.
 6. Keep resuming compatible: the run id and existing journal records never change because of the contract.
 
-`run_benchmark` (`src/harness/benchmark_run.py`) does all of this for `gsm8k` and `mmlu`, and is the example to follow.
+`run_benchmark` (`src/harness/benchmark_run.py`) does all of this for `gsm8k`, `mmlu` and `reference`, and is the example to follow for resumable work. `speed` and `features` show the shorter form for work that is not resumed: the command builds the Run plan with the module's `plan()`, opens the session with `MeasurementSession.start`, wraps the work in `session.running(sampler, lost=...)`, which writes `interrupted`, `runtime_lost` or `crashed` when it stops early, and writes `completed` once the result file is written.
+
+## What each kind of work reports
+
+| Kind | Run configuration | Work items | Metrics |
+|---|---|---|---|
+| `gsm8k`, `mmlu` | a Runtime | the questions, by index | `correct`, `truncated`, `reasoned`, `unparseable`, `prompt_tokens`, `completion_tokens`, `attempts` |
+| `reference` | `claude-api` | the questions, by index | as above, plus `cost_usd`; the plan's settings carry the prices and their date (`prices_as_of`), from `src/harness/reference_prices.toml`. A retry after HTTP 429 is also a `rate_limited` wait. |
+| `speed` | a Runtime | `load-1`…`load-3` (each with a `model_loaded` event), `warm-up`, then `xC-N`: round N at concurrency C | `requests`, `completion_tokens` (all of the round's requests, so tok/s is the round's aggregate throughput) |
+| `features` | a Runtime | one per probed feature (`openai_api`, `tool_calling`, …) | `works`, `partial` (neither: not supported) |

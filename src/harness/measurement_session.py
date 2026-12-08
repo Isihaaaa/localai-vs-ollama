@@ -195,6 +195,33 @@ class MeasurementSession:
             stop.set()
             thread.join(timeout=interval + 1)
 
+    @contextmanager
+    def running(
+        self,
+        sampler: MachineSampler,
+        interval: float = HEARTBEAT_SECONDS,
+        *,
+        lost: tuple[type[BaseException], ...] = (),
+    ) -> Iterator[None]:
+        """Run the work with the heartbeat, and record why it stopped if it did not finish.
+
+        Ctrl+C ends the session as ``interrupted``, one of the ``lost`` errors as
+        ``runtime_lost``, anything else as ``crashed``; the error is raised again. A finished
+        session is the caller's to end as ``completed``, once its result is written.
+        """
+        try:
+            with self.heartbeat(sampler, interval):
+                yield
+        except KeyboardInterrupt:
+            self.event("session_ended", reason=INTERRUPTED)
+            raise
+        except lost as error:
+            self.event("session_ended", reason=RUNTIME_LOST, detail=str(error.__cause__ or error))
+            raise
+        except Exception as error:
+            self.event("session_ended", reason=CRASHED, detail=f"{type(error).__name__}: {error}")
+            raise
+
     def machine_state_summary(self) -> dict[str, Any]:
         return summarise_machine_state(read_jsonl(self.directory / MACHINE_FILE))
 

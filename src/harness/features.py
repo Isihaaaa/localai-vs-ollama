@@ -13,6 +13,7 @@ Probes run with Thinking mode off: they test the API surface, not the reasoning.
 """
 
 import json
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -22,10 +23,13 @@ from typing import Any
 import httpx
 
 from harness.machine import MachineDescription
+from harness.measurement_session import MeasurementSession, PlannedConfiguration
 from harness.results import machine_field, stamp
 from harness.runtimes import Runtime, RuntimeUnavailable, ThinkingMode
 
 PROBE_MAX_TOKENS = 1024
+PROBE_ESTIMATE_SECONDS = 10.0
+"""A rough per-probe duration for the Run monitor, before anything is measured."""
 
 
 class Verdict(StrEnum):
@@ -216,14 +220,40 @@ FEATURES = [
 generation, speech-to-text and text-to-speech."""
 
 
+def plan(runtimes: Sequence[Runtime], model: str) -> list[PlannedConfiguration]:
+    """The Run plan for the Run monitor: per Runtime, one Work item per feature."""
+    return [
+        PlannedConfiguration(
+            id=runtime.name,
+            settings={"kind": "features", "model": model, "runtime": runtime.name, "thinking_mode": "off",
+                      "max_tokens": PROBE_MAX_TOKENS},
+            items=[f.name for f in FEATURES],
+            item_estimate_seconds=PROBE_ESTIMATE_SECONDS,
+        )
+        for runtime in runtimes
+    ]
+
+
 def probe_all(
-    runtimes: Sequence[Runtime], model: str, progress: Callable[[str], None] = lambda line: None
+    runtimes: Sequence[Runtime],
+    model: str,
+    progress: Callable[[str], None] = lambda line: None,
+    session: MeasurementSession | None = None,
+    clock: Callable[[], float] = time.perf_counter,
 ) -> dict[str, dict[str, Outcome]]:
-    """Every feature on every Runtime, as outcomes by Runtime and feature name."""
+    """Every feature on every Runtime, as outcomes by Runtime and feature name.
+
+    With a ``session``, each probe is a Work item of the Run monitor's contract.
+    """
     matrix: dict[str, dict[str, Outcome]] = {}
     for runtime in runtimes:
+        if session:
+            session.event("configuration_started", configuration=runtime.name, runtime_version=runtime.version())
         row: dict[str, Outcome] = {}
         for feature in FEATURES:
+            if session:
+                session.event("item_started", configuration=runtime.name, item=feature.name)
+            started = clock()
             try:
                 outcome = feature.probe(runtime, model)
             except RuntimeUnavailable:
@@ -231,6 +261,13 @@ def probe_all(
             except Exception as error:  # a probe must never stop the others
                 outcome = Outcome(Verdict.NOT, f"probe failed: {type(error).__name__}: {error}"[:200])
             row[feature.name] = outcome
+            if session:
+                session.item_finished(
+                    runtime.name,
+                    feature.name,
+                    seconds=round(clock() - started, 3),
+                    metrics={"works": outcome.verdict is Verdict.WORKS, "partial": outcome.verdict is Verdict.PARTIAL},
+                )
             progress(f"{runtime.name} {feature.title}: {outcome.verdict} ({outcome.evidence})")
         matrix[runtime.name] = row
     return matrix

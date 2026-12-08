@@ -34,6 +34,65 @@ FINISHED = "completed"
 EVENT_LOG_LENGTH = 200
 MAX_CHART_POINTS = 1500
 MACHINE_FIELDS = ("gpu_percent", "vram_used_mb", "temperature_c", "power_w", "ram_used_mb")
+STOP_REASONS = {
+    "completed": "completed",
+    "interrupted": "stopped with Ctrl+C",
+    "runtime_lost": "stopped after losing the Runtime",
+    "crashed": "stopped by an error",
+}
+
+
+def _seconds(value: Any) -> str:
+    return f"{value:g} s" if isinstance(value, (int, float)) else "?"
+
+
+def describe_event(event: dict[str, Any]) -> tuple[str, bool]:
+    """One event as a plain line for the event log, and whether it is a warning."""
+    kind = str(event.get("type"))
+    configuration = event.get("configuration")
+    item = f"{configuration} #{event.get('item')}"
+    if kind == "session_started":
+        return "Session started", False
+    if kind == "session_ended":
+        reason = str(event.get("reason"))
+        line = f"Session {STOP_REASONS.get(reason, reason)}"
+        extra = event.get("result") or event.get("detail")
+        return (f"{line}: {extra}" if extra else line), reason != "completed"
+    if kind == "configuration_started":
+        version = event.get("runtime_version")
+        return f"Started {configuration}" + (f" ({version})" if version else ""), False
+    if kind == "model_loaded":
+        return f"{configuration}: loaded {event.get('model')} in {_seconds(event.get('seconds'))}", False
+    if kind == "model_unloaded":
+        return f"{configuration}: unloaded {event.get('model')}", False
+    if kind == "item_started":
+        return f"{item} started", False
+    if kind == "item_phase":
+        progress = f" {event['done']}/{event.get('total', '?')}" if event.get("done") is not None else ""
+        return f"{item}: {event.get('phase')}{progress}", False
+    if kind == "item_finished":
+        metrics = event.get("metrics") or {}
+        parts = [f"{event.get('seconds', 0):.1f} s"]
+        if isinstance(metrics.get("correct"), bool):
+            parts.append("correct" if metrics["correct"] else "wrong")
+        parts += [name for name in ("truncated", "works", "partial") if metrics.get(name) is True]
+        return f"{item}: {', '.join(parts)}", False
+    if kind == "item_retried":
+        return (
+            f"{item}: attempt {event.get('attempt')} failed ({event.get('reason')}), "
+            f"retrying in {_seconds(event.get('wait_seconds'))}"
+        ), True
+    if kind == "item_failed":
+        return f"{item} failed after {event.get('attempts')} attempts: {event.get('error')}", True
+    if kind == "runtime_unreachable":
+        return (
+            f"{event.get('runtime')} unreachable ({event.get('error')}), "
+            f"retrying in {_seconds(event.get('wait_seconds'))}"
+        ), True
+    if kind == "rate_limited":
+        return f"{configuration}: rate limited, waiting {_seconds(event.get('seconds'))}", True
+    rest = " ".join(f"{k}={v}" for k, v in event.items() if k not in ("t", "type"))
+    return f"{kind} {rest}".strip(), False
 
 
 class _TailFile:
@@ -222,6 +281,7 @@ class _View:
         self.configurations = {c["id"]: _Configuration(c) for c in self.plan["configurations"]}
         self.running: dict[str, Any] | None = None
         self.phase: dict[str, Any] | None = None
+        self.phases: list[str] = []
         self.ended: dict[str, Any] | None = None
         self.rate_limit_seconds = 0.0
         self._replay(session.events)
@@ -257,9 +317,11 @@ class _View:
             elif kind == "model_loaded" and event.get("seconds") is not None:
                 configuration.loads.append(event["seconds"])
             elif kind == "item_started":
-                self.running, self.phase = event, None
+                self.running, self.phase, self.phases = event, None, []
             elif kind == "item_phase" and self.running and self.running.get("item") == item:
                 self.phase = event
+                if not self.phases or self.phases[-1] != event.get("phase"):
+                    self.phases.append(str(event.get("phase")))
             elif kind == "item_retried":
                 configuration.retries += 1
             elif kind == "rate_limited":
@@ -361,6 +423,11 @@ class _View:
             "machine": self._machine(),
             "cost": self._cost(),
             "events": self.session.events[-EVENT_LOG_LENGTH:],
+            "log": [
+                {"t": e.get("t"), "text": text, "warn": warn}
+                for e in reversed(self.session.events[-EVENT_LOG_LENGTH:])
+                for text, warn in [describe_event(e)]
+            ],
         }
 
     def _configuration(self, c: _Configuration) -> dict[str, Any]:
@@ -419,6 +486,7 @@ class _View:
             "usual_source": "measured" if seconds else self.bands[c.id].source,
             "expected_seconds": round((self.bands[c.id].low + self.bands[c.id].high) / 2, 1),
             "timeout_seconds": c.plan["settings"].get("request_timeout_seconds"),
+            "phases": list(self.phases),
             "phase": None if self.phase is None else {k: v for k, v in self.phase.items() if k not in ("type", "configuration", "item")},
         }
 

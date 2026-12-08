@@ -33,6 +33,7 @@ from datetime import datetime
 from typing import Any
 
 from harness.machine import MachineDescription
+from harness.measurement_session import MeasurementSession, PlannedConfiguration, quantization
 from harness.model_file import ModelFile
 from harness.results import machine_field, stamp
 from harness.runtimes import CONTEXT_WINDOW, Runtime, RuntimeRequestFailed, ThinkingMode
@@ -49,6 +50,8 @@ PROMPT = (
 SAMPLING: SamplingProfile = GREEDY
 """Greedy, so every request generates about the same tokens and rounds are comparable."""
 VRAM_POLL_SECONDS = 0.5
+ITEM_ESTIMATE_SECONDS = 20.0
+"""A rough duration of one load sample, warm-up or round, for the Run monitor before anything is measured."""
 
 Clock = Callable[[], float]
 
@@ -226,6 +229,66 @@ class Instruments:
     vram_interval: float = VRAM_POLL_SECONDS
 
 
+def plan(
+    runtimes: Sequence[Runtime],
+    model: str,
+    model_file: ModelFile,
+    levels: Sequence[int] = LEVELS,
+    samples: int = SAMPLES,
+    max_tokens: int = MAX_TOKENS,
+) -> list[PlannedConfiguration]:
+    """The Run plan for the Run monitor: per Runtime, the load samples, the warm-up and every round."""
+    items = [f"load-{n}" for n in range(1, LOAD_SAMPLES + 1)] + ["warm-up"]
+    items += [f"x{c}-{n}" for c in levels for n in range(1, samples + 1)]
+    return [
+        PlannedConfiguration(
+            id=runtime.name,
+            settings={
+                "kind": "speed",
+                "model": model,
+                "model_file": model_file.name,
+                "model_file_sha256": model_file.sha256,
+                "quantization": quantization(model_file.name),
+                "runtime": runtime.name,
+                "thinking_mode": ThinkingMode.OFF.value,
+                "sampling_profile": SAMPLING.name,
+                "sampling": SAMPLING.request_fields(),
+                "selection": f"concurrency {'/'.join(map(str, levels))}, {samples} rounds each",
+                "max_tokens": max_tokens,
+                "context_window": CONTEXT_WINDOW,
+            },
+            items=items,
+            item_estimate_seconds=ITEM_ESTIMATE_SECONDS,
+        )
+        for runtime in runtimes
+    ]
+
+
+class _Items:
+    """Reports the Work items of one Runtime's measurement to the session, if there is one."""
+
+    def __init__(self, session: MeasurementSession | None, runtime: str, clock: Clock) -> None:
+        self._session = session
+        self._runtime = runtime
+        self._clock = clock
+        self._started = 0.0
+
+    def start(self, item: str) -> None:
+        self._started = self._clock()
+        if self._session:
+            self._session.event("item_started", configuration=self._runtime, item=item)
+
+    def finish(self, item: str, **metrics: Any) -> float:
+        seconds = round(self._clock() - self._started, 3)
+        if self._session:
+            self._session.item_finished(self._runtime, item, seconds=seconds, metrics=metrics)
+        return seconds
+
+    def event(self, kind: str, **fields: Any) -> None:
+        if self._session:
+            self._session.event(kind, configuration=self._runtime, **fields)
+
+
 def measure_runtime(
     runtime: Runtime,
     model: str,
@@ -234,24 +297,36 @@ def measure_runtime(
     max_tokens: int,
     instruments: Instruments,
     progress: Callable[[str], None],
+    session: MeasurementSession | None = None,
 ) -> tuple[list[float], list[dict[str, Any]]]:
     """Load-time samples and one result entry per concurrency level."""
     clock = instruments.clock
+    items = _Items(session, runtime.name, clock)
     load_seconds = []
-    for _ in range(LOAD_SAMPLES):
+    for number in range(1, LOAD_SAMPLES + 1):
         _unload(runtime, model)
-        started = clock()
+        items.start(f"load-{number}")
         runtime.load(model)
-        load_seconds.append(round(clock() - started, 3))
+        seconds = items.finish(f"load-{number}")
+        load_seconds.append(seconds)
+        items.event("model_loaded", model=model, seconds=seconds)
     progress(f"{runtime.name} load: {', '.join(f'{s:.1f} s' for s in load_seconds)}")
-    stream_one(runtime, model, max_tokens, clock)  # warm-up, not counted
+    items.start("warm-up")
+    warm_up = stream_one(runtime, model, max_tokens, clock)  # not counted
+    items.finish("warm-up", requests=1, completion_tokens=warm_up.completion_tokens)
 
     entries = []
     for concurrency in levels:
         with PeakWatcher(instruments.vram_mib, instruments.vram_interval) as vram:
             rounds = []
             for number in range(1, samples + 1):
+                items.start(f"x{concurrency}-{number}")
                 round_ = run_round(runtime, model, concurrency, max_tokens, clock)
+                items.finish(
+                    f"x{concurrency}-{number}",
+                    requests=concurrency,
+                    completion_tokens=sum(r.completion_tokens for r in round_.requests),
+                )
                 rounds.append(round_)
                 progress(
                     f"{runtime.name} x{concurrency} round {number}/{samples}: "
@@ -259,6 +334,7 @@ def measure_runtime(
                 )
         entries.append(level_entry(runtime.name, concurrency, rounds, vram.peak, instruments.container_mib(runtime.name)))
     _unload(runtime, model)
+    items.event("model_unloaded", model=model)
     return load_seconds, entries
 
 
@@ -282,15 +358,24 @@ def measure(
     max_tokens: int = MAX_TOKENS,
     instruments: Instruments | None = None,
     progress: Callable[[str], None] = lambda line: None,
+    session: MeasurementSession | None = None,
 ) -> dict[str, Any]:
-    """Measure every Runtime in turn and return the ``speed-run`` result document."""
+    """Measure every Runtime in turn and return the ``speed-run`` result document.
+
+    With a ``session``, every load sample, the warm-up and every round is a Work item of the
+    Run monitor's contract (``plan`` gives the matching Run plan).
+    """
     instruments = instruments or Instruments()
     versions: dict[str, str | None] = {}
     load: dict[str, Any] = {}
     results: list[dict[str, Any]] = []
     for runtime in runtimes:
         versions[runtime.name] = runtime.version()
-        load_seconds, entries = measure_runtime(runtime, model, levels, samples, max_tokens, instruments, progress)
+        if session:
+            session.event("configuration_started", configuration=runtime.name, runtime_version=versions[runtime.name])
+        load_seconds, entries = measure_runtime(
+            runtime, model, levels, samples, max_tokens, instruments, progress, session
+        )
         load[runtime.name] = {**(_spread(load_seconds) or {}), "samples": load_seconds}
         results.extend(entries)
     return {

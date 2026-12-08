@@ -123,7 +123,7 @@ The read-only live view of this machine's running and past Measurement sessions 
 _Avoid_: progress bar, dashboard (that is the cross-session analysis of #21)
 
 **Measurement session** (HU: mérési alkalom):
-One start of measurements: one `harness gsm8k` command, or a Run preset. It stays the same session across interruptions and resumes.
+One start of measurements: one `harness gsm8k` (or `mmlu`, `reference`, `speed`, `features`) command, or a Run preset. It stays the same session across interruptions and resumes.
 _Avoid_: run (alone), job, batch
 
 **Run plan** (HU: mérési terv):

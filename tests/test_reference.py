@@ -12,13 +12,17 @@ from anthropic.types import Message, ModelInfo
 from harness.benchmark_run import run_benchmark
 from harness.chart_data import load_results
 from harness.gsm8k import Problem
+from harness.measurement_session import read_jsonl
 from harness.reference import (
     API_DEFAULTS,
+    PRICES_AS_OF,
+    PRICES_FILE,
     REFERENCE_MODELS,
     RESULTS_DIR,
     ClaudeReference,
     ReferenceModel,
     estimate_cost,
+    session_settings,
 )
 from harness.runtimes import MAX_TOKENS, ThinkingMode
 
@@ -99,7 +103,9 @@ def test_no_sampling_settings_are_sent_and_the_token_limit_matches_local_runs() 
     assert request["max_tokens"] == MAX_TOKENS
 
 
-def reference_run(tmp_path: Path, fake: FakeClaude, mode: ThinkingMode = ThinkingMode.ON) -> dict[str, Any]:
+def reference_run(
+    tmp_path: Path, fake: FakeClaude, mode: ThinkingMode = ThinkingMode.ON, **extra: Any
+) -> dict[str, Any]:
     machine = MACHINE.__class__(**{**MACHINE.__dict__, "machine_id": RESULTS_DIR})
     path = run_benchmark(
         runtimes=[ClaudeReference(fake, SONNET)],  # type: ignore[arg-type]
@@ -116,6 +122,7 @@ def reference_run(tmp_path: Path, fake: FakeClaude, mode: ThinkingMode = Thinkin
         raw_dir=tmp_path / "runs",
         now=START,
         sleep=lambda _: None,
+        **extra,
     )
     assert path.parent == tmp_path / "results" / RESULTS_DIR
     result: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
@@ -154,3 +161,33 @@ def test_the_cost_estimate_bounds_the_typical_case_by_the_worst_case() -> None:
     assert 0 < estimate.typical_usd < estimate.worst_case_usd
     assert estimate.worst_case_usd == pytest.approx(SONNET.cost_usd(estimate.input_tokens, MAX_TOKENS * 3))
     assert "claude-sonnet-5-5" in estimate.describe(SONNET)
+
+
+def test_prices_are_kept_with_their_date_in_a_config_file() -> None:
+    import tomllib
+
+    prices = tomllib.loads(PRICES_FILE.read_text(encoding="utf-8"))
+    assert PRICES_AS_OF == str(prices["as_of"])
+    assert set(prices["models"]) == set(REFERENCE_MODELS)
+    sonnet = prices["models"]["claude-sonnet-5-5"]
+    assert (SONNET.input_usd_per_mtok, SONNET.output_usd_per_mtok) == (sonnet["input"], sonnet["output"])
+
+
+def test_a_watched_reference_run_reports_each_answers_cost_and_its_prices(tmp_path: Path) -> None:
+    reference_run(
+        tmp_path,
+        FakeClaude(),
+        command="uv run harness reference --subset 3 --yes",
+        item_cost=SONNET.cost_usd,
+        extra_settings=session_settings(SONNET),
+    )
+
+    [session] = (tmp_path / "runs").rglob("plan.json")
+    [configuration] = json.loads(session.read_text(encoding="utf-8"))["configurations"]
+    assert configuration["settings"]["prices_as_of"] == PRICES_AS_OF
+    assert configuration["settings"]["output_usd_per_mtok"] == SONNET.output_usd_per_mtok
+    finished = [e for e in read_jsonl(session.parent / "events.jsonl") if e["type"] == "item_finished"]
+    assert len(finished) == 3
+    for event in finished:
+        metrics = event["metrics"]
+        assert metrics["cost_usd"] == SONNET.cost_usd(metrics["prompt_tokens"], metrics["completion_tokens"])

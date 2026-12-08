@@ -17,7 +17,7 @@ import json
 import os
 import time
 from collections import Counter
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -288,6 +288,8 @@ def run_benchmark(
     request_timeout_seconds: float | None = None,
     item_estimate_seconds: float = DEFAULT_ITEM_ESTIMATE_SECONDS,
     hardware_profile: str = DEFAULT_HARDWARE_PROFILE,
+    item_cost: ItemCost | None = None,
+    extra_settings: Mapping[str, Any] | None = None,
 ) -> Path:
     """Ask every Runtime every problem, resuming a previous attempt if there is one.
 
@@ -309,7 +311,10 @@ def run_benchmark(
     session the Run monitor can watch: it writes the Run plan, events and
     machine-state samples from ``sample_machine`` every ``heartbeat_seconds``
     under ``session/`` in the run's folder (``measurement_session``). The run id
-    and the journal are the same with or without it.
+    and the journal are the same with or without it. ``item_cost`` prices one
+    answer from its prompt and completion tokens (Reference model runs), and
+    each Work item then reports it as its ``cost_usd`` metric. ``extra_settings``
+    are added to every Run configuration's settings in the Run plan.
     """
     comparison = RuntimeComparison(
         model,
@@ -337,29 +342,19 @@ def run_benchmark(
             hardware_profile,
             wall_clock,
             progress,
+            extra_settings or {},
         )
         if command is not None
         else None
     )
+    report: _Report | None = None
     if session is not None:
-        _report_journaled(session, comparison, journal)
+        report = _reporter(session, item_cost)
+        _report_journaled(report, session, comparison, journal)
         retrying.on_retry = _retry_reporter(session)
 
-    try:
-        with session.heartbeat(sample_machine, heartbeat_seconds) if session else _nothing():
-            _ask_all(comparison, run_dir, manifest, journal, retrying, clock, progress, session)
-    except RunInterrupted as error:
-        if session:
-            session.event("session_ended", reason=RUNTIME_LOST, detail=str(error.__cause__ or error))
-        raise
-    except KeyboardInterrupt:
-        if session:
-            session.event("session_ended", reason=INTERRUPTED)
-        raise
-    except Exception as error:
-        if session:
-            session.event("session_ended", reason=CRASHED, detail=f"{type(error).__name__}: {error}")
-        raise
+    with session.running(sample_machine, heartbeat_seconds, lost=(RunInterrupted,)) if session else _nothing():
+        _ask_all(comparison, run_dir, manifest, journal, retrying, clock, progress, session, report)
 
     result = _result(comparison, selection, manifest, journal, machine, run_dir)
     if session:
@@ -383,6 +378,7 @@ def _ask_all(
     clock: Callable[[], float],
     progress: Callable[[str], None],
     session: MeasurementSession | None,
+    report: "_Report | None" = None,
 ) -> None:
     """Ask every Runtime every question it has no answer to yet, one Runtime after the other."""
     problems, model = comparison.problems, comparison.model
@@ -412,8 +408,8 @@ def _ask_all(
                 if session:
                     session.event("item_started", configuration=runtime.name, item=str(problem.index))
                 outcome = _ask(configuration, problem, run_dir, journal, retrying, clock)
-                if session:
-                    _report(session, outcome)
+                if report:
+                    report(outcome)
                 progress(f"{runtime.name} {position}/{len(problems)} #{problem.index}: {_describe(outcome)}")
             retrying(lambda: runtime.unload(model), f"{runtime.name} unloading {model}", runtime.name)
             if session:
@@ -441,6 +437,7 @@ def _start_session(
     hardware_profile: str,
     wall_clock: Callable[[], datetime],
     progress: Callable[[str], None],
+    extra_settings: Mapping[str, Any],
 ) -> MeasurementSession:
     items = [str(p.index) for p in comparison.problems]
     configurations = [
@@ -462,6 +459,7 @@ def _start_session(
                 "max_tokens": MAX_TOKENS,
                 "context_window": CONTEXT_WINDOW,
                 "request_timeout_seconds": request_timeout_seconds,
+                **extra_settings,
             },
             items=items,
             item_estimate_seconds=item_estimate_seconds,
@@ -491,15 +489,32 @@ def _start_session(
     )
 
 
-def _report_journaled(session: MeasurementSession, comparison: RuntimeComparison, journal: "_Journal") -> None:
+ItemCost = Callable[[int, int], float]
+"""What one answer cost in USD, from its prompt and completion tokens."""
+
+_Report = Callable[..., None]
+
+
+def _reporter(session: MeasurementSession, item_cost: ItemCost | None) -> _Report:
+    def report(outcome: _Outcome, from_journal: bool = False) -> None:
+        _report(session, outcome, item_cost, from_journal)
+
+    return report
+
+
+def _report_journaled(
+    report: _Report, session: MeasurementSession, comparison: RuntimeComparison, journal: "_Journal"
+) -> None:
     """Report outcomes journaled before the contract existed (or before the events were written)."""
     for runtime in comparison.runtimes:
         for index, outcome in sorted(journal.outcomes(runtime.name).items()):
             if not session.reported(runtime.name, str(index)):
-                _report(session, outcome, from_journal=True)
+                report(outcome, from_journal=True)
 
 
-def _report(session: MeasurementSession, outcome: _Outcome, from_journal: bool = False) -> None:
+def _report(
+    session: MeasurementSession, outcome: _Outcome, item_cost: ItemCost | None, from_journal: bool = False
+) -> None:
     if isinstance(outcome, _Failed):
         extra = {"from_journal": True} if from_journal else {}
         session.event(
@@ -511,19 +526,22 @@ def _report(session: MeasurementSession, outcome: _Outcome, from_journal: bool =
             **extra,
         )
         return
+    metrics: dict[str, Any] = {
+        "correct": outcome.counts_as_correct,
+        "truncated": outcome.truncated,
+        "reasoned": outcome.reasoned,
+        "unparseable": outcome.extracted is None and not outcome.truncated,
+        "prompt_tokens": outcome.prompt_tokens,
+        "completion_tokens": outcome.completion_tokens,
+        "attempts": outcome.attempts,
+    }
+    if item_cost is not None and outcome.prompt_tokens is not None and outcome.completion_tokens is not None:
+        metrics["cost_usd"] = item_cost(outcome.prompt_tokens, outcome.completion_tokens)
     session.item_finished(
         outcome.runtime,
         str(outcome.index),
         seconds=outcome.generation_seconds,
-        metrics={
-            "correct": outcome.counts_as_correct,
-            "truncated": outcome.truncated,
-            "reasoned": outcome.reasoned,
-            "unparseable": outcome.extracted is None and not outcome.truncated,
-            "prompt_tokens": outcome.prompt_tokens,
-            "completion_tokens": outcome.completion_tokens,
-            "attempts": outcome.attempts,
-        },
+        metrics=metrics,
         from_journal=from_journal,
     )
 
@@ -532,6 +550,8 @@ def _retry_reporter(session: MeasurementSession) -> "_RetryHook":
     def on_retry(runtime: str | None, item: str | None, error: Exception, wait: float, attempt: int) -> None:
         if isinstance(error, RuntimeUnavailable) and not isinstance(error, RuntimeTimeout):
             session.event("runtime_unreachable", runtime=runtime, error=str(error), wait_seconds=wait)
+        if isinstance(error, RuntimeRequestFailed) and error.status_code == 429:
+            session.event("rate_limited", configuration=runtime, seconds=wait)
         if runtime is not None and item is not None:
             session.event(
                 "item_retried",

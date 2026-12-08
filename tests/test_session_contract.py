@@ -121,6 +121,30 @@ def test_retries_and_failures_are_events(tmp_path: Path) -> None:
     assert [(e["item"], e["attempts"]) for e in failed] == [("2", 4)]
 
 
+def test_a_rate_limit_retry_is_a_rate_limited_wait(tmp_path: Path) -> None:
+    from test_benchmark_run import unavailable
+
+    fake = FakeRuntimes()
+    fake.faults[("localai", 1)] = [unavailable(429)]
+    contract_run(fake, tmp_path)
+
+    assert [(e["configuration"], e["seconds"]) for e in of_type(tmp_path, "rate_limited")] == [("localai", 10.0)]
+
+
+def test_items_report_their_cost_when_the_run_has_prices(tmp_path: Path) -> None:
+    contract_run(FakeRuntimes(), tmp_path, item_cost=lambda prompt, completion: (prompt + 2 * completion) / 1000)
+
+    costs = [e["metrics"]["cost_usd"] for e in of_type(tmp_path, "item_finished")]
+    # 50 prompt and 100 completion tokens per answer.
+    assert costs == [0.25] * 10
+
+
+def test_items_report_no_cost_without_prices(tmp_path: Path) -> None:
+    contract_run(FakeRuntimes(), tmp_path)
+
+    assert all("cost_usd" not in e["metrics"] for e in of_type(tmp_path, "item_finished"))
+
+
 def test_ctrl_c_ends_the_session_as_interrupted(tmp_path: Path) -> None:
     fake = FakeRuntimes()
     fake.kill_after = 3
@@ -222,3 +246,30 @@ def test_wall_clock_defaults_to_utc() -> None:
 
     assert utc_now().tzinfo == UTC
 
+
+
+@pytest.mark.parametrize(
+    ("error", "reason", "detail"),
+    [
+        (KeyboardInterrupt(), "interrupted", None),
+        (ConnectionError("ollama is gone"), "runtime_lost", "ollama is gone"),
+        (ValueError("bad"), "crashed", "ValueError: bad"),
+    ],
+)
+def test_a_running_session_records_why_it_stopped(
+    tmp_path: Path, error: BaseException, reason: str, detail: str | None
+) -> None:
+    from harness.measurement_session import MeasurementSession
+
+    session = MeasurementSession.start(
+        tmp_path, session_id="s", kind="fake", title="fake", command="uv run harness fake",
+        machine_id="m", configurations=[],
+    )
+    with pytest.raises(type(error)):
+        with session.running(lambda: {}, lost=(ConnectionError,)):
+            raise error
+
+    [ended] = [e for e in read_jsonl(tmp_path / "events.jsonl") if e["type"] == "session_ended"]
+    assert ended["reason"] == reason
+    assert ended.get("detail") == detail
+    assert read_jsonl(tmp_path / "machine.jsonl"), "the heartbeat ran"

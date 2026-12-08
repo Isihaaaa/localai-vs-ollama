@@ -3,6 +3,7 @@
 import json
 from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -132,3 +133,30 @@ def test_the_matrix_doc_is_generated_from_the_result() -> None:
     assert "| Feature | LocalAI v4.12.1 | Ollama 0.40.16 |" in text
     assert "| OpenAI API | ✅ works | ✅ works |" in text
     assert "do not edit by hand" in text
+
+
+def test_a_watched_probe_run_reports_each_feature_as_a_work_item(tmp_path: Path) -> None:
+    from harness.features import plan
+    from harness.measurement_session import MeasurementSession, read_jsonl
+
+    runtimes = [runtime(answering({"content": "hello"}))]
+    configurations = plan(runtimes, MODEL)
+    session = MeasurementSession.start(
+        tmp_path,
+        session_id="features",
+        kind="features",
+        title="features",
+        command="uv run harness features",
+        machine_id=MACHINE.machine_id,
+        configurations=configurations,
+    )
+    matrix = probe_all(runtimes, MODEL, session=session)
+
+    assert [list(c.items) for c in configurations] == [[f.name for f in FEATURES]]
+    events = read_jsonl(tmp_path / "events.jsonl")
+    finished = {e["item"]: e["metrics"] for e in events if e["type"] == "item_finished"}
+    assert list(finished) == [f.name for f in FEATURES]
+    for name, metrics in finished.items():
+        verdict = matrix["localai"][name].verdict
+        assert metrics == {"works": verdict is Verdict.WORKS, "partial": verdict is Verdict.PARTIAL}
+    assert [e["type"] for e in events].count("configuration_started") == 1
