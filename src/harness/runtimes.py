@@ -4,7 +4,9 @@ Chat goes through ``/v1/chat/completions`` on both. Version and model
 unloading use each Runtime's own endpoints.
 """
 
+import json
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
 from enum import StrEnum
 from typing import Any
 
@@ -104,16 +106,52 @@ class Runtime(ABC):
         ``reasoning_effort`` is how the Thinking mode is switched for this
         Model (see ``ThinkingMode`` and ``models.Model.reasoning_effort``).
         """
-        request: dict[str, Any] = {
+        request = self._chat_request(model, prompt, reasoning_effort, sampling)
+        response = self._request("POST", "/v1/chat/completions", json=request)
+        body: dict[str, Any] = response.json()
+        return body
+
+    def _chat_request(
+        self, model: str, prompt: str, reasoning_effort: str, sampling: SamplingProfile
+    ) -> dict[str, Any]:
+        return {
             "model": model,
             "messages": [{"role": "user", "content": prompt}],
             "max_tokens": MAX_TOKENS,
             "reasoning_effort": reasoning_effort,
             **sampling.request_fields(),
         }
-        response = self._request("POST", "/v1/chat/completions", json=request)
-        body: dict[str, Any] = response.json()
-        return body
+
+    def stream_chat(
+        self, model: str, prompt: str, reasoning_effort: str, sampling: SamplingProfile, max_tokens: int
+    ) -> Iterator[dict[str, Any]]:
+        """One chat request streamed: yields each server-sent chunk as it arrives (``speed``)."""
+        request = self._chat_request(model, prompt, reasoning_effort, sampling)
+        request.update(max_tokens=max_tokens, stream=True, stream_options={"include_usage": True})
+        url = f"{self._base_url}/v1/chat/completions"
+        try:
+            with self._http.stream("POST", url, json=request) as response:
+                if response.is_error:
+                    response.read()
+                    raise RuntimeRequestFailed(
+                        f"{self.name} streaming chat failed with HTTP {response.status_code}: {response.text[:300]}",
+                        status_code=response.status_code,
+                    )
+                for line in response.iter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    data = line.removeprefix("data:").strip()
+                    if data == "[DONE]":
+                        return
+                    yield json.loads(data)
+        except httpx.TimeoutException as error:
+            raise RuntimeTimeout(f"{self.name} streaming chat timed out ({type(error).__name__}).") from error
+        except httpx.TransportError as error:
+            raise RuntimeUnavailable(f"{self.name} at {self._base_url} is not reachable ({error}).") from error
+
+    def send(self, method: str, path: str, body: dict[str, Any] | None = None) -> httpx.Response:
+        """One raw request, error statuses included, for the feature probes (``features``)."""
+        return self._request(method, path, check=False, json=body)
 
     @abstractmethod
     def unload(self, model: str) -> None:
@@ -154,6 +192,32 @@ class Ollama(Runtime):
 
     def unload(self, model: str) -> None:
         self._request("POST", "/api/generate", json={"model": model, "keep_alive": 0})
+
+
+class Vllm(Runtime):
+    """vLLM (#30): serves a different build of the Model, so it never runs alongside the others.
+
+    It pre-allocates most of the VRAM at startup, so LocalAI and Ollama must be stopped
+    while it runs, and it keeps its one Model loaded until the container stops.
+    """
+
+    name = "vllm"
+    _version_path = "/version"
+
+    def unload(self, model: str) -> None:
+        """Nothing to do: vLLM has no unload endpoint and serves only this Model."""
+
+    def _chat_request(
+        self, model: str, prompt: str, reasoning_effort: str, sampling: SamplingProfile
+    ) -> dict[str, Any]:
+        request = super()._chat_request(model, prompt, reasoning_effort, sampling)
+        # vLLM renders the chat template itself and does not map reasoning_effort onto
+        # Qwen's switch, so the switch is passed to the template directly. The Reasoned
+        # count in the result file shows whether it was honoured.
+        request["chat_template_kwargs"] = {"enable_thinking": reasoning_effort != ThinkingMode.OFF.reasoning_effort}
+        # vLLM's name for llama.cpp's repeat_penalty; it ignores fields it does not know.
+        request["repetition_penalty"] = request.pop("repeat_penalty")
+        return request
 
 
 def message_content(response: dict[str, Any]) -> str:

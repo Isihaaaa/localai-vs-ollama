@@ -7,7 +7,7 @@ Running generative AI on-premise with LocalAI and Ollama: comparing the two tool
 ### Running models
 
 **Runtime** (HU: futtatókörnyezet):
-Server software that loads Model files and serves them over an HTTP API. In this project: LocalAI and Ollama.
+Server software that loads Model files and serves them over an HTTP API. In this project: LocalAI and Ollama, compared on the same Model file. vLLM is a third Runtime for the outlook only (#30): it loads a different Model file of the same Model, so it is never part of a Runtime comparison with the other two.
 _Avoid_: backend, platform, engine
 
 **Inference engine** (HU: inferencia-motor):
@@ -162,7 +162,7 @@ flowchart LR
 
     subgraph onprem["On-premise machine: works offline once the Model files are downloaded"]
         harness["Harness<br/>uv run harness …"]
-        webui["Open WebUI<br/>chat demo"]:::planned
+        webui["Open WebUI<br/>chat demo"]
         claudecode["Claude Code<br/>Coding agent"]:::planned
         subgraph runtimes["Runtimes, in Docker (native on macOS)"]
             localai["LocalAI :8080"]
@@ -182,11 +182,11 @@ flowchart LR
     end
 
     person --> harness
-    person -.->|"chat"| webui
+    person -->|"chat"| webui
     harness -->|"OpenAI-compatible API"| localai
     harness -->|"OpenAI-compatible API"| ollama
-    webui -.-> localai
-    webui -.-> ollama
+    webui --> localai
+    webui --> ollama
     claudecode -.->|"ANTHROPIC_BASE_URL"| localai
     claudecode -.->|"ANTHROPIC_BASE_URL"| ollama
     claudecode -.->|"Reference model"| claude

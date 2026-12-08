@@ -1,0 +1,82 @@
+# Offline proof (#14): the Runtimes and Open WebUI on an internal Docker network,
+# with no route to the internet. Layered on docker-compose.yml:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.offline.yml up -d localai ollama open-webui gateway
+#   uv run harness offline-check
+#
+# Start the normal stack once online first: it downloads the Model files, LocalAI's
+# llama.cpp backend and the Ollama registrations into volumes that this overlay reuses.
+# Pull the Open WebUI and gateway images online too (`... pull open-webui gateway`).
+#
+# Only the gateway is on a normal network as well. It publishes Open WebUI
+# (http://localhost:3000) and both Runtimes (8080, 11434, so the harness keeps working)
+# to this machine only, and forwards nothing else. vLLM is left out: it is not part of the demo.
+
+networks:
+  offline:
+    internal: true
+  outside: {}
+
+services:
+  # Already downloaded: with the Model file and its sha256 in the volume it needs no network.
+  model-fetch:
+    networks: [offline]
+
+  localai:
+    ports: !reset []
+    networks: [offline]
+    environment:
+      # The llama.cpp backend is installed in the localai-backends volume by the online start;
+      # installing it again would go to the gallery on the internet.
+      LOCALAI_EXTERNAL_BACKENDS: ""
+
+  ollama:
+    ports: !reset []
+    networks: [offline]
+
+  ollama-model:
+    networks: [offline]
+
+  model-fetch-gpt-oss-20b:
+    networks: [offline]
+
+  ollama-model-gpt-oss-20b:
+    networks: [offline]
+
+  # Chat demo: both Runtimes, and deliberately not the Reference model, so no cloud model is reachable.
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:${OPEN_WEBUI_VERSION:-v0.14.0}
+    networks: [offline]
+    environment:
+      OLLAMA_BASE_URL: "http://ollama:11434"
+      OPENAI_API_BASE_URL: "http://localai:8080/v1"
+      # LocalAI runs without an API key; Open WebUI only needs a non-empty value.
+      OPENAI_API_KEY: "none"
+      # No model downloads from Hugging Face and no update checks.
+      OFFLINE_MODE: "true"
+      HF_HUB_OFFLINE: "1"
+      # Single-user demo on this machine: no login screen.
+      WEBUI_AUTH: "false"
+      ENABLE_EVALUATION_ARENA_MODELS: "false"
+    volumes:
+      - open-webui:/app/backend/data
+    depends_on:
+      localai:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+
+  gateway:
+    image: nginx:${NGINX_VERSION:-1.29-alpine}
+    networks: [offline, outside]
+    ports:
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ./docker/gateway/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - open-webui
+
+volumes:
+  open-webui:

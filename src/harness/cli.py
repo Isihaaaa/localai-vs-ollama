@@ -1,4 +1,4 @@
-"""Command line entry point: ``uv run harness doctor`` / ``skeleton`` / ``gsm8k`` / ``mmlu`` / ``charts`` / ``watch``."""
+"""Command line entry point: ``uv run harness doctor`` / ``skeleton`` / ``gsm8k`` / ``mmlu`` / ``reference`` / ``features`` / ``speed`` / ``charts`` / ``offline-check`` / ``watch``."""
 
 import argparse
 import shlex
@@ -25,6 +25,7 @@ from harness.runtimes import (
     RuntimeRequestFailed,
     RuntimeUnavailable,
     ThinkingMode,
+    Vllm,
 )
 from harness.models import CORE_MODEL, MODELS, Model
 from harness.sampling import VENDOR
@@ -87,12 +88,41 @@ def main(argv: list[str] | None = None) -> int:
     _add_run_arguments(skeleton)
     for benchmark in BENCHMARKS.values():
         _add_benchmark_command(commands, benchmark)
+    _add_reference_command(commands)
+    features = commands.add_parser(
+        "features", help="Probe each Runtime's features and regenerate docs/feature-matrix.md"
+    )
+    features.add_argument(
+        "--runtime",
+        action="append",
+        choices=[LocalAI.name, Ollama.name, Vllm.name],
+        help=f"Probe only this Runtime; repeat for several (default: {LocalAI.name} and {Ollama.name})",
+    )
+    _add_run_arguments(features)
+    speed = commands.add_parser(
+        "speed", help="Speed and resource measurements: load time, TTFT, tok/s at 1 / 4 / 8 concurrent requests"
+    )
+    speed.add_argument(
+        "--runtime",
+        action="append",
+        choices=[LocalAI.name, Ollama.name, Vllm.name],
+        help=f"Measure only this Runtime; repeat for several (default: {LocalAI.name} and {Ollama.name}). "
+        f"{Vllm.name} runs alone, with the other Runtimes stopped",
+    )
+    speed.add_argument("--levels", type=int, nargs="+", default=[1, 4, 8], help="Concurrency levels (default: 1 4 8)")
+    speed.add_argument("--samples", type=int, default=3, help="Rounds per concurrency level (default: 3)")
+    speed.add_argument("--max-tokens", type=int, default=512, help="Completion tokens per request (default: 512)")
+    _add_run_arguments(speed)
     charts = commands.add_parser("charts", help="Chart images for the deck from results/ only")
     charts.add_argument("--lang", choices=["hu", "en"], default="hu", help="Label language (default: hu)")
     charts.add_argument(
         "--out", type=Path, help="Output folder (default: docs/charts, or docs/charts/en with --lang en)"
     )
     charts.add_argument("--machine-id", help="Chart only this machine's local runs (default: every machine)")
+    commands.add_parser(
+        "offline-check",
+        help="Prove the offline stack's containers cannot reach the internet (docker-compose.offline.yml)",
+    )
     watch = commands.add_parser(
         "watch", help="Run monitor: a read-only live view of this machine's Measurement sessions"
     )
@@ -105,12 +135,20 @@ def main(argv: list[str] | None = None) -> int:
     watch.add_argument("--port", type=int, default=8765, help="Web page port (default: 8765)")
     argv = sys.argv[1:] if argv is None else argv
     args = parser.parse_args(argv)
+    if args.command == "offline-check":
+        return _offline_check()
     if args.command == "doctor":
         return _doctor(args)
     if args.command == "charts":
         return _charts(args)
     if args.command == "watch":
         return _watch(args)
+    if args.command == "speed":
+        return _speed(args)
+    if args.command == "reference":
+        return _reference(args)
+    if args.command == "features":
+        return _features(args)
     if args.command in BENCHMARKS:
         return _run(BENCHMARKS[args.command], args, argv)
     return _skeleton(args)
@@ -159,15 +197,41 @@ def _add_benchmark_command(
     command.add_argument(
         "--runtime",
         action="append",
-        choices=[LocalAI.name, Ollama.name],
-        help="Ask only this Runtime; repeat for several (default: all)",
+        choices=[LocalAI.name, Ollama.name, Vllm.name],
+        help=(
+            f"Ask only this Runtime; repeat for several (default: {LocalAI.name} and {Ollama.name}). "
+            f"{Vllm.name} serves a different Model file, so it runs alone, with "
+            f"`docker compose --profile {Vllm.name} up -d` and the other Runtimes stopped"
+        ),
     )
     _add_run_arguments(command)
+
+
+def _add_reference_command(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
+    from harness.reference import REFERENCE_MODELS
+
+    command = commands.add_parser(
+        "reference",
+        help="A Benchmark asked of a Reference model (Claude) over the Anthropic API; needs credentials and costs money",
+    )
+    command.add_argument("benchmark", choices=list(BENCHMARKS), help="The Benchmark to ask")
+    command.add_argument("--model", choices=list(REFERENCE_MODELS), required=True, help="The Reference model")
+    command.add_argument(
+        "--thinking",
+        choices=[mode.value for mode in ThinkingMode],
+        default=ThinkingMode.ON.value,
+        help="Thinking mode (default: on). claude-opus-5-5 cannot switch thinking off: off is its effort 'low'",
+    )
+    command.add_argument("--subset", type=int, help="The same reproducible Subset as the local runs (default: full split)")
+    command.add_argument("--start", type=int, help="First test question index of a range")
+    command.add_argument("--count", type=int, help="Number of questions in the range")
+    command.add_argument("--yes", action="store_true", help="Skip the cost confirmation (for unattended runs)")
 
 
 def _add_runtime_urls(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--localai-url", default="http://localhost:8080")
     parser.add_argument("--ollama-url", default="http://localhost:11434")
+    parser.add_argument("--vllm-url", default="http://localhost:8000")
 
 
 def _add_run_arguments(parser: argparse.ArgumentParser) -> None:
@@ -180,10 +244,26 @@ def _add_run_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def _runtimes(http: httpx.Client, args: argparse.Namespace) -> list[Runtime]:
-    return [LocalAI(http, args.localai_url), Ollama(http, args.ollama_url)]
+    """LocalAI and Ollama, the controlled comparison; vLLM only when ``--runtime`` names it."""
+    names = getattr(args, "runtime", None) or [LocalAI.name, Ollama.name]
+    runtimes: list[Runtime] = [
+        LocalAI(http, args.localai_url),
+        Ollama(http, args.ollama_url),
+        Vllm(http, args.vllm_url),
+    ]
+    return [r for r in runtimes if r.name in names]
 
 
-def _model_file(model: Model) -> ModelFile:
+def _model_file(model: Model, runtimes: Sequence[Runtime] = ()) -> ModelFile:
+    if any(r.name == Vllm.name for r in runtimes):
+        if model.vllm is None:
+            raise ValueError(f"{model.name} is not set up for {Vllm.name}; only {CORE_MODEL.name} is (#30).")
+        if len(runtimes) > 1:
+            raise ValueError(
+                f"{Vllm.name} serves a different Model file than the other Runtimes, "
+                f"so it runs alone: pass only `--runtime {Vllm.name}`."
+            )
+        return model.vllm.model_file()
     return ModelFile(name=model.model_file, sha256=_recorded_sha256(model.model_file))
 
 
@@ -207,6 +287,14 @@ def _doctor(args: argparse.Namespace) -> int:
         return 0
     print("Some prerequisites are missing; fix the failed checks above.", file=sys.stderr)
     return 1
+
+
+def _offline_check() -> int:
+    from harness.offline import all_passed, check_offline, docker_probe, format_report, machine_is_online
+
+    results = check_offline(docker_probe)
+    print(format_report(results, machine_online=machine_is_online()))
+    return 0 if all_passed(results) else 1
 
 
 def _charts(args: argparse.Namespace) -> int:
@@ -289,13 +377,18 @@ def _run(benchmark: _Benchmark, args: argparse.Namespace, argv: Sequence[str]) -
     model = MODELS[args.model]
     thinking_mode = ThinkingMode(args.thinking)
     with httpx.Client(timeout=REQUEST_TIMEOUT_S) as http:
-        runtimes = [r for r in _runtimes(http, args) if not args.runtime or r.name in args.runtime]
+        runtimes = _runtimes(http, args)
+        try:
+            model_file = _model_file(model, runtimes)
+        except ValueError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
         try:
             _wait_until_ready(runtimes, model, args.wait)
             path = run_benchmark(
                 runtimes=runtimes,
                 model=model.name,
-                model_file=_model_file(model),
+                model_file=model_file,
                 thinking_mode=thinking_mode,
                 reasoning_effort=model.reasoning_effort(thinking_mode),
                 sampling=model.profiles[args.sampling],
@@ -323,6 +416,136 @@ def _run(benchmark: _Benchmark, args: argparse.Namespace, argv: Sequence[str]) -
     return 0
 
 
+def _reference(args: argparse.Namespace) -> int:
+    import anthropic
+
+    from harness.reference import API_DEFAULTS, REFERENCE_MODELS, RESULTS_DIR, ClaudeReference, estimate_cost
+
+    benchmark = BENCHMARKS[args.benchmark]
+    split = benchmark.test_split()
+    try:
+        indices, selection = select_problems(
+            benchmark.count(split), subset=args.subset, start=args.start, count=args.count
+        )
+    except ValueError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    problems = benchmark.load(split, indices)
+    model = REFERENCE_MODELS[args.model]
+    thinking_mode = ThinkingMode(args.thinking)
+
+    print(f"Estimated cost: {estimate_cost(model, problems, thinking_mode).describe(model)}")
+    if not args.yes:
+        if not sys.stdin.isatty():
+            print("error: not confirmed; pass --yes to run without asking.", file=sys.stderr)
+            return 2
+        try:
+            answer = input("Start the reference run? [y/N] ")
+        except EOFError:
+            answer = ""
+        if answer.strip().lower() not in ("y", "yes"):
+            print("Not started.")
+            return 1
+
+    try:
+        client = anthropic.Anthropic(timeout=REQUEST_TIMEOUT_S)
+    except anthropic.AnthropicError as error:
+        print(f"error: no Anthropic credentials ({error}). Run `ant auth login` or set ANTHROPIC_API_KEY.", file=sys.stderr)
+        return 1
+    reference = ClaudeReference(client, model)
+    machine = describe_machine(LocalHost(), machine_id=RESULTS_DIR)
+    try:
+        path = run_benchmark(
+            runtimes=[reference],
+            model=model.id,
+            model_file=model.model_file(),
+            thinking_mode=thinking_mode,
+            reasoning_effort=model.reasoning_effort(thinking_mode),
+            sampling=API_DEFAULTS,
+            benchmark=benchmark.name,
+            problems=problems,
+            selection=selection,
+            machine=machine,
+            results_dir=REPO_ROOT / "results",
+            raw_dir=REPO_ROOT / "runs",
+            now=datetime.now(UTC),
+            progress=_print_progress,
+        )
+    except (RuntimeUnavailable, RuntimeRequestFailed, RunInterrupted) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("Interrupted. Run the same command again to continue where it stopped.", file=sys.stderr)
+        return 130
+    print(f"Result written to {path.relative_to(REPO_ROOT)}")
+    return 0
+
+
+def _features(args: argparse.Namespace) -> int:
+    from harness.features import markdown, probe_all, result_document, result_name
+    from harness.results import write_result
+
+    now = datetime.now(UTC)
+    machine = _machine(args)
+    with httpx.Client(timeout=REQUEST_TIMEOUT_S) as http:
+        runtimes = _runtimes(http, args)
+        try:
+            _wait_until_ready(runtimes, CORE_MODEL, args.wait)
+            versions = {r.name: r.version() for r in runtimes}
+            matrix = probe_all(runtimes, CORE_MODEL.name, progress=_print_progress)
+        except (RuntimeUnavailable, RuntimeRequestFailed) as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 1
+    document = result_document(matrix, CORE_MODEL.name, machine, versions, now)
+    path = write_result(REPO_ROOT / "results" / machine.machine_id / result_name(now), document)
+    doc = REPO_ROOT / "docs" / "feature-matrix.md"
+    doc.write_text(markdown(document), encoding="utf-8")
+    print(f"Result written to {path.relative_to(REPO_ROOT)}; {doc.relative_to(REPO_ROOT)} regenerated")
+    return 0
+
+
+def _speed(args: argparse.Namespace) -> int:
+    from harness.results import write_result
+    from harness.speed import measure, result_name
+
+    now = datetime.now(UTC)
+    machine = _machine(args)
+    with httpx.Client(timeout=REQUEST_TIMEOUT_S) as http:
+        runtimes = _runtimes(http, args)
+        try:
+            model_file = _model_file(CORE_MODEL, runtimes)
+        except ValueError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
+        try:
+            _wait_until_ready(runtimes, CORE_MODEL, args.wait)
+            document = measure(
+                runtimes,
+                CORE_MODEL.name,
+                model_file,
+                machine,
+                now,
+                levels=args.levels,
+                samples=args.samples,
+                max_tokens=args.max_tokens,
+                progress=_print_progress,
+            )
+        except (RuntimeUnavailable, RuntimeRequestFailed) as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 1
+        except KeyboardInterrupt:
+            print("Interrupted; nothing written. Run the command again.", file=sys.stderr)
+            return 130
+    path = write_result(REPO_ROOT / "results" / machine.machine_id / result_name(now, CORE_MODEL.name), document)
+    for entry in document["results"]:
+        print(
+            f"{entry['runtime']} x{entry['concurrency']}: {entry['tokens_per_second']} tok/s, "
+            f"TTFT {(entry['ttft_seconds'] or {}).get('median')} s, VRAM peak {entry['vram_peak_mib']} MiB"
+        )
+    print(f"Result written to {path.relative_to(REPO_ROOT)}")
+    return 0
+
+
 def _print_progress(line: str) -> None:
     print(f"{datetime.now():%H:%M:%S} {line}", file=sys.stderr, flush=True)
 
@@ -344,7 +567,8 @@ def _wait_until_ready(runtimes: list[Runtime], model: Model, timeout_s: int) -> 
                 )
             print(f"Waiting for {runtime.name} to list '{model.name}'...", file=sys.stderr)
             time.sleep(5)
-    if _recorded_sha256(model.model_file) is None and model is not CORE_MODEL:
+    uses_gguf = any(r.name != Vllm.name for r in runtimes)
+    if uses_gguf and _recorded_sha256(model.model_file) is None and model is not CORE_MODEL:
         # LocalAI lists a Model from its config even before its Model file is downloaded.
         raise RuntimeUnavailable(f"{model.model_file} has not been downloaded yet. " + _model_setup_hint(model))
 

@@ -119,6 +119,52 @@ uv run harness gsm8k --model gpt-oss-20b --subset 50 --runtime localai
 - **Sampling profile:** `vendor` is OpenAI's recommendation, `temperature 1.0, top_p 1.0` with `top_k` off and no penalties. `greedy` is the same at temperature 0. Pinned on both Runtimes like the Core model's.
 - The Model name goes into the run id and the result file name, so the two Models never resume or overwrite each other's runs.
 
+### Reference results: Claude over the Anthropic API
+
+The same Benchmark, with the same Subset, asked of a Reference model. Needs Anthropic credentials (`ant auth login`, or set `ANTHROPIC_API_KEY`) and **costs money**: the command shows an estimate and asks before it sends anything. No GPU is used, so it can run in the daytime.
+
+```powershell
+uv run harness reference gsm8k --model claude-sonnet-5-5 --subset 200
+uv run harness reference mmlu --model claude-haiku-5-5 --subset 500 --thinking off
+```
+
+- Results go to `results/reference/` and are committed, so local runs and `harness charts` use them with **no API key**. The exact model version (Models API id, display name and release date) is under `runtime_versions`, the date under `started_at`; Claude's own responses stay in `runs/reference/`.
+- **Thinking mode:** on is adaptive thinking at effort `high`. Off is `between_tools` on Claude Sonnet 5.5 and `disabled` on Claude Haiku 5.5. Claude Opus 5.5 cannot switch thinking off, so off is its effort `low`, recorded as `reasoning_effort: low` (as for gpt-oss, ADR-0004).
+- **Sampling:** Claude takes no sampling settings; the run records the API defaults as its `vendor` profile and sends none.
+- `--yes` skips the confirmation, for an unattended run. Interrupted runs resume like local ones.
+
+### A third Runtime: vLLM (outlook, not part of the comparison)
+
+> **vLLM uses a different Model file and Quantization.** It serves `RedHatAI/Qwen3.5-9B-quantized.w4a16` (W4A16, compressed-tensors, a community quantization, not an official Qwen release), not the GGUF Q4_K_M file LocalAI and Ollama load. Its **speed is comparable**, but its **accuracy is indicative only** and outside the controlled LocalAI-vs-Ollama comparison. The charts say so wherever vLLM appears.
+
+vLLM pre-allocates most of the VRAM, so it runs alone:
+
+```powershell
+docker compose stop localai ollama
+docker compose --profile vllm up -d vllm
+uv run harness gsm8k --subset 200 --runtime vllm
+docker compose stop vllm
+```
+
+The first start downloads the checkpoint (~11.5 GB, the vision encoder and MTP weights included; about 40 minutes without an `HF_TOKEN`) into the `hf-cache` volume. `--runtime vllm` cannot be combined with the other Runtimes. The result file records the repo, revision and Quantization under `model_file`, and the vLLM version under `runtime_versions`. The Thinking mode is switched with `chat_template_kwargs.enable_thinking`, because vLLM does not map `reasoning_effort` onto Qwen's switch; the Reasoned count shows whether it was honoured. Only the Core model is set up for vLLM.
+
+### Speed and resources
+
+```powershell
+uv run harness speed
+uv run harness speed --runtime vllm   # alone, with LocalAI and Ollama stopped
+```
+
+measures the Core model on each Runtime in turn: model load time (unload, then a one-token request; 3 samples), then after one warm-up request, 3 rounds each of 1, 4 and 8 simultaneous streamed requests with the same ~400-word prompt, Thinking mode off, greedy decoding and at most 512 tokens. Per level it records the median aggregate throughput (`tokens_per_second`, all tokens over the round's wall time) with its spread, time to first token, per-request tok/s, the GPU's peak used memory (`nvidia-smi`, the whole card, desktop included) and the Runtime container's memory (`docker stats`). The result is a `speed-run` file under `results/`, which `harness charts` draws. Run it when nothing else uses the GPU; it takes about 10-15 minutes for both Runtimes. `--levels`, `--samples` and `--max-tokens` shorten it for a check.
+
+### Feature matrix
+
+```powershell
+uv run harness features
+```
+
+probes each Runtime with one small request per feature (OpenAI API, tool calling, JSON-schema output, Anthropic API, embeddings), records a `works` / `partial` / `not` verdict with its evidence in a `feature-matrix` result file, and regenerates [docs/feature-matrix.md](docs/feature-matrix.md) from it. Add `--runtime vllm` (alone, with vLLM running) to probe vLLM. Takes under a minute; Thinking mode is off.
+
 ### Charts for the deck
 
 ```powershell
@@ -147,6 +193,28 @@ opens a live, read-only view of every Measurement session on this machine at `ht
 - `--lan` opens the web page to the local network, for a phone on the same Wi-Fi: it prints the address with a random one-time access key and a QR code. Without the key nothing is served. Windows may ask once whether Python may accept connections on private networks. Without `--lan` the page is reachable only from this machine. `--port` picks another port.
 - The harness samples machine state every 5 s itself, whether a monitor watches or not (with `nvidia-smi` on Windows + NVIDIA; on macOS only RAM). The result file gets a summary as `machine_state`: mean and max GPU temperature and whether thermal throttling occurred.
 - Runs started before the monitor existed are not shown; resume one with the same command and it shows up from then on, its already answered questions included.
+
+### Offline proof and the chat demo
+
+`docker-compose.offline.yml` runs LocalAI, Ollama and Open WebUI on an internal Docker network (`internal: true`) with no route to the internet. Open WebUI is connected to both Runtimes, and deliberately not to the Reference model. Start the normal stack once online first, so the Model files, LocalAI's llama.cpp backend and the Ollama registrations are in their volumes, and pull the two extra images while still online:
+
+```powershell
+docker compose -f docker-compose.yml -f docker-compose.offline.yml pull open-webui gateway
+```
+
+Then switch to the offline stack (this recreates the Runtime containers; the volumes stay):
+
+```powershell
+docker compose -f docker-compose.yml -f docker-compose.offline.yml up -d localai ollama open-webui gateway
+```
+
+Open WebUI is at http://localhost:3000 with no login; the Core model shows up twice, as `qwen3.5-9b` (LocalAI) and `qwen3.5-9b:latest` (Ollama). A small nginx `gateway` is the only container on a normal network too: it publishes ports 3000, 8080 and 11434 to this machine only, so the harness keeps working, and forwards nothing else. It is the one container that can reach the internet, and the check below does not probe it. Restart it (`... restart gateway`) after recreating another container.
+
+```powershell
+uv run harness offline-check
+```
+
+proves the cut-off: from inside each of the three containers it opens a TCP connection to `1.1.1.1:443` and to `huggingface.co:443`, which must fail, and to its peers (Open WebUI to both Runtimes), which must succeed, so a stopped container cannot pass as offline. It exits non-zero on any failed probe. Run it with Wi-Fi on for the stronger proof: the report says whether this machine itself was online. Back to the normal stack: `docker compose up -d` (and `docker compose -f docker-compose.yml -f docker-compose.offline.yml down open-webui gateway`).
 
 ### Unattended nights (Windows)
 

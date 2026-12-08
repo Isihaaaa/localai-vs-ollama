@@ -8,6 +8,12 @@
 # gpt-oss-20b (#29, ~12 GB) is fetched and registered in Ollama only with its profile:
 #
 #   docker compose --profile gpt-oss-20b up -d
+#
+# vLLM (#30) serves its own build of the Core model (W4A16, not the GGUF file) and
+# pre-allocates most of the VRAM, so it runs alone, with LocalAI and Ollama stopped:
+#
+#   docker compose stop localai ollama
+#   docker compose --profile vllm up -d vllm
 
 name: localai-vs-ollama
 
@@ -124,7 +130,39 @@ services:
       ollama:
         condition: service_healthy
 
+  # vLLM (#30): only with --profile vllm. The repo and revision must match
+  # harness.models.CORE_MODEL.vllm; the first start downloads ~11.5 GB into hf-cache.
+  vllm:
+    profiles: [vllm]
+    image: vllm/vllm-openai:${VLLM_VERSION:-v0.34.0}
+    <<: *nvidia-gpu
+    ports:
+      - "8000:8000"
+    shm_size: 4gb
+    volumes:
+      - hf-cache:/root/.cache/huggingface
+    command:
+      # The image runs `vllm serve`; the model is its positional argument.
+      - RedHatAI/Qwen3.5-9B-quantized.w4a16
+      - --revision=bc9c6d5d9bf95c1072b4c245a861d24f3848b6ea
+      - --served-model-name=qwen3.5-9b
+      # Fits the 16 GB laptop GPU with the Context window the other Runtimes use.
+      - --gpu-memory-utilization=0.85
+      - --max-model-len=16384
+      - --max-num-seqs=8
+      - --reasoning-parser=qwen3
+      # Text only: no VRAM for the vision encoder's image and video inputs.
+      - '--limit-mm-per-prompt={"image": 0, "video": 0}'
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      # The first start downloads ~11.5 GB unauthenticated from Hugging Face.
+      start_period: 60m
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
 volumes:
   models:
   localai-backends:
   ollama-data:
+  hf-cache:
