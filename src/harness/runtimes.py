@@ -104,16 +104,21 @@ class Runtime(ABC):
         ``reasoning_effort`` is how the Thinking mode is switched for this
         Model (see ``ThinkingMode`` and ``models.Model.reasoning_effort``).
         """
-        request: dict[str, Any] = {
+        request = self._chat_request(model, prompt, reasoning_effort, sampling)
+        response = self._request("POST", "/v1/chat/completions", json=request)
+        body: dict[str, Any] = response.json()
+        return body
+
+    def _chat_request(
+        self, model: str, prompt: str, reasoning_effort: str, sampling: SamplingProfile
+    ) -> dict[str, Any]:
+        return {
             "model": model,
             "messages": [{"role": "user", "content": prompt}],
             "max_tokens": MAX_TOKENS,
             "reasoning_effort": reasoning_effort,
             **sampling.request_fields(),
         }
-        response = self._request("POST", "/v1/chat/completions", json=request)
-        body: dict[str, Any] = response.json()
-        return body
 
     @abstractmethod
     def unload(self, model: str) -> None:
@@ -154,6 +159,32 @@ class Ollama(Runtime):
 
     def unload(self, model: str) -> None:
         self._request("POST", "/api/generate", json={"model": model, "keep_alive": 0})
+
+
+class Vllm(Runtime):
+    """vLLM (#30): serves a different build of the Model, so it never runs alongside the others.
+
+    It pre-allocates most of the VRAM at startup, so LocalAI and Ollama must be stopped
+    while it runs, and it keeps its one Model loaded until the container stops.
+    """
+
+    name = "vllm"
+    _version_path = "/version"
+
+    def unload(self, model: str) -> None:
+        """Nothing to do: vLLM has no unload endpoint and serves only this Model."""
+
+    def _chat_request(
+        self, model: str, prompt: str, reasoning_effort: str, sampling: SamplingProfile
+    ) -> dict[str, Any]:
+        request = super()._chat_request(model, prompt, reasoning_effort, sampling)
+        # vLLM renders the chat template itself and does not map reasoning_effort onto
+        # Qwen's switch, so the switch is passed to the template directly. The Reasoned
+        # count in the result file shows whether it was honoured.
+        request["chat_template_kwargs"] = {"enable_thinking": reasoning_effort != ThinkingMode.OFF.reasoning_effort}
+        # vLLM's name for llama.cpp's repeat_penalty; it ignores fields it does not know.
+        request["repetition_penalty"] = request.pop("repeat_penalty")
+        return request
 
 
 def message_content(response: dict[str, Any]) -> str:

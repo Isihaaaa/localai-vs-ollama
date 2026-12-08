@@ -23,6 +23,7 @@ from harness.runtimes import (
     RuntimeRequestFailed,
     RuntimeUnavailable,
     ThinkingMode,
+    Vllm,
 )
 from harness.models import CORE_MODEL, MODELS, Model
 from harness.sampling import VENDOR
@@ -130,8 +131,12 @@ def _add_benchmark_command(
     command.add_argument(
         "--runtime",
         action="append",
-        choices=[LocalAI.name, Ollama.name],
-        help="Ask only this Runtime; repeat for several (default: all)",
+        choices=[LocalAI.name, Ollama.name, Vllm.name],
+        help=(
+            f"Ask only this Runtime; repeat for several (default: {LocalAI.name} and {Ollama.name}). "
+            f"{Vllm.name} serves a different Model file, so it runs alone, with "
+            f"`docker compose --profile {Vllm.name} up -d` and the other Runtimes stopped"
+        ),
     )
     _add_run_arguments(command)
 
@@ -160,6 +165,7 @@ def _add_reference_command(commands: "argparse._SubParsersAction[argparse.Argume
 def _add_runtime_urls(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--localai-url", default="http://localhost:8080")
     parser.add_argument("--ollama-url", default="http://localhost:11434")
+    parser.add_argument("--vllm-url", default="http://localhost:8000")
 
 
 def _add_run_arguments(parser: argparse.ArgumentParser) -> None:
@@ -172,10 +178,26 @@ def _add_run_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def _runtimes(http: httpx.Client, args: argparse.Namespace) -> list[Runtime]:
-    return [LocalAI(http, args.localai_url), Ollama(http, args.ollama_url)]
+    """LocalAI and Ollama, the controlled comparison; vLLM only when ``--runtime`` names it."""
+    names = getattr(args, "runtime", None) or [LocalAI.name, Ollama.name]
+    runtimes: list[Runtime] = [
+        LocalAI(http, args.localai_url),
+        Ollama(http, args.ollama_url),
+        Vllm(http, args.vllm_url),
+    ]
+    return [r for r in runtimes if r.name in names]
 
 
-def _model_file(model: Model) -> ModelFile:
+def _model_file(model: Model, runtimes: Sequence[Runtime] = ()) -> ModelFile:
+    if any(r.name == Vllm.name for r in runtimes):
+        if model.vllm is None:
+            raise ValueError(f"{model.name} is not set up for {Vllm.name}; only {CORE_MODEL.name} is (#30).")
+        if len(runtimes) > 1:
+            raise ValueError(
+                f"{Vllm.name} serves a different Model file than the other Runtimes, "
+                f"so it runs alone: pass only `--runtime {Vllm.name}`."
+            )
+        return model.vllm.model_file()
     return ModelFile(name=model.model_file, sha256=_recorded_sha256(model.model_file))
 
 
@@ -255,13 +277,18 @@ def _run(benchmark: _Benchmark, args: argparse.Namespace) -> int:
     model = MODELS[args.model]
     thinking_mode = ThinkingMode(args.thinking)
     with httpx.Client(timeout=REQUEST_TIMEOUT_S) as http:
-        runtimes = [r for r in _runtimes(http, args) if not args.runtime or r.name in args.runtime]
+        runtimes = _runtimes(http, args)
+        try:
+            model_file = _model_file(model, runtimes)
+        except ValueError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
         try:
             _wait_until_ready(runtimes, model, args.wait)
             path = run_benchmark(
                 runtimes=runtimes,
                 model=model.name,
-                model_file=_model_file(model),
+                model_file=model_file,
                 thinking_mode=thinking_mode,
                 reasoning_effort=model.reasoning_effort(thinking_mode),
                 sampling=model.profiles[args.sampling],
@@ -371,7 +398,8 @@ def _wait_until_ready(runtimes: list[Runtime], model: Model, timeout_s: int) -> 
                 )
             print(f"Waiting for {runtime.name} to list '{model.name}'...", file=sys.stderr)
             time.sleep(5)
-    if _recorded_sha256(model.model_file) is None and model is not CORE_MODEL:
+    uses_gguf = any(r.name != Vllm.name for r in runtimes)
+    if uses_gguf and _recorded_sha256(model.model_file) is None and model is not CORE_MODEL:
         # LocalAI lists a Model from its config even before its Model file is downloaded.
         raise RuntimeUnavailable(f"{model.model_file} has not been downloaded yet. " + _model_setup_hint(model))
 
