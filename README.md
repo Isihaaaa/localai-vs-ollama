@@ -132,7 +132,7 @@ uv run harness gsm8k --subset 200 --runtime vllm
 docker compose stop vllm
 ```
 
-The first start downloads the checkpoint (~7 GB) into the `hf-cache` volume. `--runtime vllm` cannot be combined with the other Runtimes. The result file records the repo, revision and Quantization under `model_file`, and the vLLM version under `runtime_versions`. The Thinking mode is switched with `chat_template_kwargs.enable_thinking`, because vLLM does not map `reasoning_effort` onto Qwen's switch; the Reasoned count shows whether it was honoured. Only the Core model is set up for vLLM.
+The first start downloads the checkpoint (~11.5 GB, the vision encoder and MTP weights included; about 40 minutes without an `HF_TOKEN`) into the `hf-cache` volume. `--runtime vllm` cannot be combined with the other Runtimes. The result file records the repo, revision and Quantization under `model_file`, and the vLLM version under `runtime_versions`. The Thinking mode is switched with `chat_template_kwargs.enable_thinking`, because vLLM does not map `reasoning_effort` onto Qwen's switch; the Reasoned count shows whether it was honoured. Only the Core model is set up for vLLM.
 
 ### Charts for the deck
 

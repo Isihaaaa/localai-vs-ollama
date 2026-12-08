@@ -60,7 +60,7 @@ def test_a_gguf_model_file_keeps_its_result_shape() -> None:
 def test_compose_serves_the_checkpoint_the_harness_records() -> None:
     assert CORE_MODEL.vllm is not None
     compose = (REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
-    assert f"--model={CORE_MODEL.vllm.repo}" in compose
+    assert re.search(rf"^\s+- {re.escape(CORE_MODEL.vllm.repo)}\s*$", compose, re.MULTILINE)
     assert f"--revision={CORE_MODEL.vllm.revision}" in compose
     assert f"--served-model-name={CORE_MODEL.name}" in compose
     [max_len] = re.findall(r"--max-model-len=(\d+)", compose)
