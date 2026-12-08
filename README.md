@@ -132,6 +132,22 @@ builds static images from `results/` only, with Hungarian labels, into `docs/cha
 - Reference results are read from `results/reference/`, speed measurements from `kind: speed-run` files (one entry per Runtime and concurrency level: `runtime`, `concurrency`, `tokens_per_second`).
 - `--machine-id` limits the local runs to one machine.
 
+### Watching a run: the Run monitor
+
+```powershell
+uv run harness watch
+```
+
+opens a live, read-only view of every Measurement session on this machine at `http://127.0.0.1:8765/`: the running ones first, interrupted ones with their stop reason and the exact command that resumes them, and the completed ones. A session's page shows progress (overall, per Run configuration, per Runtime), the remaining time as a band with an expected finish time, every setting of the running Run configuration, live results, speed (tok/s, load time, per-item times), machine state over the whole session (GPU %, VRAM, temperature, power draw, RAM), the running item's elapsed time against the usual item time and the request timeout (so an item that thinks without end shows before it is cut off), the event log, and the API cost for runs that have one. It needs no internet: the page and its chart library come from the repo.
+
+- **Separate process:** the monitor only reads the files `harness gsm8k` and `harness mmlu` write under `runs/<machine-id>/<run-id>/session/` ([contract](docs/run-monitor.md), [ADR-0005](docs/adr/0005-run-monitor-reads-a-file-contract.md)). Start and stop it whenever you like, in as many windows as you like; it never affects a run. Stopping a run stays Ctrl+C, and resuming stays the same command.
+- **Remaining time:** before a Run configuration starts, its estimate comes from this machine's earlier results with the same Model file, Runtime, Thinking mode and Sampling profile, or, without such results, from a rough per-question estimate, marked *assumed*. Measured item times take over as the run goes.
+- **Interrupted:** a session that has written nothing for 30 s and has not ended is shown as interrupted, e.g. after a reboot or a killed process.
+- `--tui` shows a compact view in the terminal instead: progress bars with the remaining time, the running item, the key settings on one line, live results, machine state with sparklines and the last few events. Enter opens a session, Esc goes back, q quits.
+- `--lan` opens the web page to the local network, for a phone on the same Wi-Fi: it prints the address with a random one-time access key and a QR code. Without the key nothing is served. Windows may ask once whether Python may accept connections on private networks. Without `--lan` the page is reachable only from this machine. `--port` picks another port.
+- The harness samples machine state every 5 s itself, whether a monitor watches or not (with `nvidia-smi` on Windows + NVIDIA; on macOS only RAM). The result file gets a summary as `machine_state`: mean and max GPU temperature and whether thermal throttling occurred.
+- Runs started before the monitor existed are not shown; resume one with the same command and it shows up from then on, its already answered questions included.
+
 ### Unattended nights (Windows)
 
 Each night's measurements are a plain list of harness commands in `scripts/nights/night-<n>.ps1`. One command registers a one-shot Task Scheduler task that runs a night script:

@@ -1,6 +1,7 @@
-"""Command line entry point: ``uv run harness doctor`` / ``skeleton`` / ``gsm8k`` / ``mmlu`` / ``charts``."""
+"""Command line entry point: ``uv run harness doctor`` / ``skeleton`` / ``gsm8k`` / ``mmlu`` / ``charts`` / ``watch``."""
 
 import argparse
+import shlex
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -15,6 +16,7 @@ from harness.benchmark import BenchmarkQuestion
 from harness.benchmark_run import RunInterrupted, run_benchmark
 from harness.doctor import format_checklist, run_checks
 from harness.machine import REPO_ROOT, LocalHost, MachineDescription, describe_machine
+from harness.machine_state import machine_sampler
 from harness.model_file import ModelFile
 from harness.runtimes import (
     LocalAI,
@@ -44,6 +46,8 @@ class _Benchmark:
     ensure_split: Callable[[Path], Path]
     count: Callable[[Path], int]
     load: Callable[[Path, list[int]], Sequence[BenchmarkQuestion]]
+    item_estimate_seconds: dict[ThinkingMode, float]
+    """Rough seconds per question for the Run monitor until this machine has measured some."""
 
     def test_split(self) -> Path:
         return self.ensure_split(REPO_ROOT / "data" / self.name / "test.jsonl")
@@ -52,8 +56,23 @@ class _Benchmark:
 BENCHMARKS = {
     b.name: b
     for b in [
-        _Benchmark("gsm8k", "GSM8K", gsm8k.ensure_test_split, gsm8k.count_problems, gsm8k.load_problems),
-        _Benchmark("mmlu", "MMLU", mmlu.ensure_test_split, mmlu.count_questions, mmlu.load_questions),
+        # From the Core model on the RTX 3080 laptop: GSM8K ~50-130 s per problem with Thinking mode on.
+        _Benchmark(
+            "gsm8k",
+            "GSM8K",
+            gsm8k.ensure_test_split,
+            gsm8k.count_problems,
+            gsm8k.load_problems,
+            {ThinkingMode.ON: 90.0, ThinkingMode.OFF: 15.0},
+        ),
+        _Benchmark(
+            "mmlu",
+            "MMLU",
+            mmlu.ensure_test_split,
+            mmlu.count_questions,
+            mmlu.load_questions,
+            {ThinkingMode.ON: 90.0, ThinkingMode.OFF: 20.0},
+        ),
     ]
 }
 
@@ -74,13 +93,26 @@ def main(argv: list[str] | None = None) -> int:
         "--out", type=Path, help="Output folder (default: docs/charts, or docs/charts/en with --lang en)"
     )
     charts.add_argument("--machine-id", help="Chart only this machine's local runs (default: every machine)")
+    watch = commands.add_parser(
+        "watch", help="Run monitor: a read-only live view of this machine's Measurement sessions"
+    )
+    watch.add_argument("--tui", action="store_true", help="Compact terminal view instead of the web page")
+    watch.add_argument(
+        "--lan",
+        action="store_true",
+        help="Open the web page to the local network, behind a one-time access key (default: this machine only)",
+    )
+    watch.add_argument("--port", type=int, default=8765, help="Web page port (default: 8765)")
+    argv = sys.argv[1:] if argv is None else argv
     args = parser.parse_args(argv)
     if args.command == "doctor":
         return _doctor(args)
     if args.command == "charts":
         return _charts(args)
+    if args.command == "watch":
+        return _watch(args)
     if args.command in BENCHMARKS:
-        return _run(BENCHMARKS[args.command], args)
+        return _run(BENCHMARKS[args.command], args, argv)
     return _skeleton(args)
 
 
@@ -189,6 +221,27 @@ def _charts(args: argparse.Namespace) -> int:
     return 0
 
 
+def _watch(args: argparse.Namespace) -> int:
+    from harness.monitor.sessions import SessionStore
+
+    store = SessionStore(REPO_ROOT / "runs", REPO_ROOT / "results")
+    if args.tui:
+        if args.lan:
+            print("error: --lan is for the web page; the terminal view is local only", file=sys.stderr)
+            return 2
+        from harness.monitor.tui import MonitorApp
+
+        MonitorApp(store).run()
+        return 0
+    from harness.monitor.web import serve
+
+    try:
+        serve(store, port=args.port, lan=args.lan)
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
 def _shown(path: Path) -> Path:
     return path.relative_to(REPO_ROOT) if path.is_relative_to(REPO_ROOT) else path
 
@@ -218,7 +271,12 @@ def _skeleton(args: argparse.Namespace) -> int:
     return 0
 
 
-def _run(benchmark: _Benchmark, args: argparse.Namespace) -> int:
+def _resume_command(argv: Sequence[str]) -> str:
+    """The exact command that resumes this run, shown by the Run monitor for an interrupted session."""
+    return shlex.join(["uv", "run", "harness", *argv])
+
+
+def _run(benchmark: _Benchmark, args: argparse.Namespace, argv: Sequence[str]) -> int:
     split = benchmark.test_split()
     try:
         indices, selection = select_problems(
@@ -249,6 +307,10 @@ def _run(benchmark: _Benchmark, args: argparse.Namespace) -> int:
                 raw_dir=REPO_ROOT / "runs",
                 now=datetime.now(UTC),
                 progress=_print_progress,
+                command=_resume_command(argv),
+                sample_machine=machine_sampler(LocalHost()),
+                request_timeout_seconds=REQUEST_TIMEOUT_S,
+                item_estimate_seconds=benchmark.item_estimate_seconds[thinking_mode],
             )
         except (RuntimeUnavailable, RuntimeRequestFailed, RunInterrupted) as error:
             print(f"error: {error}", file=sys.stderr)

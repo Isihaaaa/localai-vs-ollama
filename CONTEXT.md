@@ -116,6 +116,24 @@ _Avoid_: full-stack task, end-to-end task
 The locally co-running system built for Agent trials: a .NET Web API backend and two clients with identical functionality (Kotlin Android and React Native).
 _Avoid_: mini project, demo app, sample
 
+### Watching runs
+
+**Run monitor** (HU: futásfigyelő):
+The read-only live view of this machine's running and past Measurement sessions (`harness watch`, in a browser or the terminal). It only reads the files the harness writes and never talks to the harness (ADR-0005).
+_Avoid_: progress bar, dashboard (that is the cross-session analysis of #21)
+
+**Measurement session** (HU: mérési alkalom):
+One start of measurements: one `harness gsm8k` command, or a Run preset. It stays the same session across interruptions and resumes.
+_Avoid_: run (alone), job, batch
+
+**Run plan** (HU: mérési terv):
+What a Measurement session will do, written when it first starts: every Run configuration with all its settings and its ordered Work items.
+_Avoid_: queue, schedule
+
+**Work item** (HU: munkaelem):
+The smallest step of a Measurement session that is retried and resumed on its own: a question, a HumanEval problem, a speed sample, a feature check, or one repeat of an Agent task.
+_Avoid_: task (that is the Agent task's), step, job
+
 ### Sample system domain
 
 **Todo item** (HU: teendő):
@@ -130,6 +148,7 @@ _Avoid_: task (that word belongs to measurement), todo
 - Both **Runtimes** typically use the same **Inference engine** (llama.cpp), so with the same Model file quality is identical and the difference lies in speed and operations.
 - The **Coding agent** is model-independent: the same Claude Code can be driven by the **Reference model** or by a local **Model file** served by a **Runtime**.
 - An **Agent trial** is a set of **Agent tasks**, each run under one **Run configuration**.
+- A **Measurement session** has a **Run plan** of one or more **Run configurations**, each with its ordered **Work items**. The **Run monitor** shows it from the files it writes.
 
 ## System overview
 
@@ -222,7 +241,8 @@ flowchart TB
     subgraph cli["cli.py: commands"]
         doctor["doctor<br/>prerequisite checklist"]
         skeleton["skeleton<br/>one GSM8K problem"]
-        gsm8k["gsm8k<br/>resumable Runtime comparison"]
+        gsm8k["gsm8k / mmlu<br/>resumable Runtime comparison"]
+        watch["watch [--tui] [--lan]<br/>Run monitor, read-only"]
         presets["quick / standard / full<br/>Run presets"]:::planned
     end
 
@@ -234,10 +254,12 @@ flowchart TB
         adapters["runtimes.py<br/>LocalAI / Ollama adapters<br/>load, chat, unload"]
         refadapter["Anthropic SDK adapter"]:::planned
         scoring["answers.py + results.py<br/>generative scoring, ADR-0001"]
+        session["measurement_session.py + machine_state.py<br/>Run plan, events, heartbeat samples"]
+        monitor["monitor/<br/>sessions, ETA band, web + terminal views"]
     end
 
     data[("data/gsm8k/test.jsonl")]
-    runs[("runs/MACHINE_ID/RUN_ID/<br/>manifest, journal, raw responses<br/>local only")]
+    runs[("runs/MACHINE_ID/RUN_ID/<br/>manifest, journal, raw responses,<br/>session/ (Run monitor files)<br/>local only")]
     results[("results/MACHINE_ID/*.json<br/>aggregates, machine description,<br/>checksum of raw responses")]
     reference[("results/reference/")]:::planned
     runtimes["LocalAI and Ollama"]
@@ -246,6 +268,12 @@ flowchart TB
     person --> doctor
     person --> skeleton
     person --> gsm8k
+    person --> watch
+    watch --> monitor
+    monitor -->|"reads only"| runs
+    monitor -->|"priors for the remaining time"| results
+    run --> session
+    session --> runs
     person -.-> presets
     presets -.-> gsm8k
     presets -.-> otherbench

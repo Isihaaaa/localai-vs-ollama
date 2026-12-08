@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Run monitor</title>
+<link rel="stylesheet" href="static/vendor/uPlot.min.css">
+<style>
+  :root {
+    color-scheme: light;
+    --surface-0: #f4f4f2; --surface-1: #ffffff; --border: #dedede;
+    --text-primary: #191919; --text-secondary: #666666; --grid: #ececec;
+    --series-1: #257de0; --series-2: #f47230;
+    --good: #0b7a28; --warning: #a86a00; --critical: #c62828; --info: #257de0;
+    --band: rgba(37,125,224,.18);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --surface-0: #111111; --surface-1: #191919; --border: #2e2e2e;
+      --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #262626;
+      --series-1: #338ced; --series-2: #e76624;
+      --good: #3bb55a; --warning: #e0a030; --critical: #eb6263; --info: #338ced;
+      --band: rgba(51,140,237,.25);
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+         background: var(--surface-0); color: var(--text-primary); }
+  header { display: flex; align-items: baseline; gap: 16px; padding: 12px 20px;
+           border-bottom: 1px solid var(--border); background: var(--surface-1); }
+  header h1 { font-size: 18px; margin: 0; }
+  header a { color: var(--text-secondary); }
+  .muted { color: var(--text-secondary); }
+  main { padding: 16px 20px; max-width: 1400px; margin: 0 auto; }
+  .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); }
+  .grid > .card { min-width: 0; }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; margin: 0 0 10px;
+             color: var(--text-secondary); font-weight: 600; }
+  .wide { grid-column: 1 / -1; }
+  .session { display: grid; grid-template-columns: 110px 1fr 280px; gap: 12px; align-items: center;
+             padding: 10px 12px; border-bottom: 1px solid var(--border); cursor: pointer; }
+  .session:hover { background: var(--surface-0); }
+  .badge { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 12px; }
+  .badge::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
+  .state-running { color: var(--info); }
+  .state-completed { color: var(--good); }
+  .state-interrupted { color: var(--warning); }
+  .bar { position: relative; height: 10px; background: var(--grid); border-radius: 5px; overflow: hidden; }
+  .bar > span { position: absolute; left: 0; top: 0; bottom: 0; background: var(--series-1); border-radius: 5px; }
+  .bar.c2 > span { background: var(--series-2); }
+  .progress-row { display: grid; grid-template-columns: 140px 1fr 90px; gap: 10px; align-items: center; margin: 6px 0; }
+  .num { font-variant-numeric: tabular-nums; text-align: right; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--text-secondary); font-weight: 600; font-size: 12px; }
+  td.num, th.num { text-align: right; }
+  code { font: 12px ui-monospace, Consolas, monospace; background: var(--surface-0); padding: 2px 6px;
+         border-radius: 4px; user-select: all; }
+  .eta { font-size: 16px; font-weight: 600; margin: 4px 0 8px; }
+  .tag { font-size: 11px; border: 1px solid var(--warning); color: var(--warning); border-radius: 4px;
+         padding: 0 5px; margin-left: 6px; font-weight: 600; }
+  .timeline { position: relative; height: 22px; background: var(--grid); border-radius: 4px; margin: 8px 0 4px; }
+  .timeline .elapsed { position: absolute; left: 0; top: 0; bottom: 0; background: var(--series-1); border-radius: 4px; }
+  .timeline .mark { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text-primary); }
+  .timeline .mark.timeout { background: var(--critical); }
+  .legend-line { display: flex; gap: 16px; font-size: 12px; color: var(--text-secondary); flex-wrap: wrap; }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
+  .stat .value { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .stat .label { font-size: 12px; color: var(--text-secondary); }
+  .events { max-height: 340px; overflow: auto; font-size: 12px; }
+  .small-multiples { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+  .chart-title { font-size: 12px; color: var(--text-secondary); margin-bottom: 2px; }
+  .uplot { font-family: inherit; }
+  .u-legend { font-size: 12px; color: var(--text-secondary); }
+  .empty { padding: 24px; text-align: center; }
+  .stale { color: var(--warning); font-weight: 600; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Run monitor</h1>
+  <a href="#/">All sessions</a>
+  <span id="connection" class="muted"></span>
+</header>
+<main id="app"><p class="muted">Loading…</p></main>
+<script src="static/vendor/uPlot.iife.min.js"></script>
+<script>
+"use strict";
+const app = document.getElementById("app");
+const connection = document.getElementById("connection");
+const key = new URLSearchParams(location.search).get("key");
+const withKey = (path) => key ? `${path}${path.includes("?") ? "&" : "?"}key=${encodeURIComponent(key)}` : path;
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const seriesColor = (i) => css(i % 2 === 0 ? "--series-1" : "--series-2");
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const pct = (done, total) => total ? Math.round(100 * done / total) : 0;
+const STOP_REASONS = {completed: "completed", interrupted: "stopped with Ctrl+C", runtime_lost: "stopped after losing the Runtime", crashed: "stopped by an error"};
+
+function duration(seconds) {
+  if (seconds == null) return "–";
+  seconds = Math.max(0, Math.round(seconds));
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.round(seconds / 60), h = Math.floor(minutes / 60), m = minutes % 60;
+  return h ? `${h} h ${m} min` : `${m} min`;
+}
+const fmt = (v, digits = 1) => v == null ? "–" : Number(v).toFixed(digits);
+const time = (iso) => new Date(iso).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"});
+
+let source = null;
+const charts = [];
+function listen(path, render) {
+  if (source) source.close();
+  source = new EventSource(withKey(path));
+  source.onopen = () => { connection.textContent = "live"; connection.className = "muted"; };
+  source.onerror = () => { connection.textContent = "reconnecting…"; connection.className = "stale"; };
+  source.onmessage = (message) => render(JSON.parse(message.data));
+}
+
+function stateBadge(s) {
+  return `<span class="badge state-${esc(s.state)}">${esc(s.state)}</span>`;
+}
+
+function stopLine(s) {
+  if (s.state !== "interrupted") return "";
+  const reason = s.stop_reason ? STOP_REASONS[s.stop_reason] || s.stop_reason : "no heartbeat: the harness process is gone";
+  return `<div class="muted">${esc(reason)}${s.stop_reason && s.stop_detail ? ": " + esc(s.stop_detail) : ""}</div>
+          <div>Resume with <code>${esc(s.resume_command)}</code></div>`;
+}
+
+function renderList(sessions) {
+  charts.splice(0).forEach((c) => c.destroy());
+  if (!sessions.length) {
+    app.innerHTML = `<div class="card empty muted">No Measurement sessions yet. Start one, e.g. <code>uv run harness gsm8k --subset 200</code>; it shows up here by itself.</div>`;
+    return;
+  }
+  app.innerHTML = `<div class="card"><h2>Measurement sessions on this machine</h2>${sessions.map((s) => `
+    <div class="session" data-id="${esc(s.id)}">
+      <div>${stateBadge(s)}</div>
+      <div><div><strong>${esc(s.title)}</strong></div><div class="muted">${esc(s.id)} · started ${esc(new Date(s.created_at).toLocaleString())}</div>${stopLine(s)}</div>
+      <div><div class="bar"><span style="width:${pct(s.progress.done, s.progress.total)}%"></span></div>
+        <div class="muted">${s.progress.done} / ${s.progress.total} Work items${s.eta ? " · " + esc(s.eta.text) : ""}</div></div>
+    </div>`).join("")}</div>`;
+  app.querySelectorAll(".session").forEach((row) => row.onclick = () => location.hash = `#/session/${encodeURIComponent(row.dataset.id)}`);
+}
+
+function progressRow(label, done, total, index) {
+  return `<div class="progress-row"><div>${esc(label)}</div>
+    <div class="bar ${index % 2 ? "c2" : ""}"><span style="width:${pct(done, total)}%"></span></div>
+    <div class="num">${done} / ${total}</div></div>`;
+}
+
+const SETTINGS = [
+  ["model", "Model"], ["model_file", "Model file"], ["model_file_sha256", "sha256"], ["quantization", "Quantization"],
+  ["runtime", "Runtime"], ["runtime_version", "Runtime version"], ["hardware_profile", "Hardware profile"],
+  ["thinking_mode", "Thinking mode"], ["reasoning_effort", "Reasoning effort"], ["sampling_profile", "Sampling profile"],
+  ["selection", "Problem selection"], ["max_tokens", "max_tokens"], ["context_window", "Context window"],
+  ["request_timeout_seconds", "Request timeout (s)"],
+];
+function settingsTable(settings) {
+  const known = new Set(SETTINGS.map(([k]) => k));
+  const rows = SETTINGS.filter(([k]) => k in settings).map(([k, label]) => [label, settings[k]])
+    .concat(Object.entries(settings).filter(([k]) => !known.has(k)).map(([k, v]) => [k, v]));
+  return `<table>${rows.map(([label, value]) => `<tr><th>${esc(label)}</th><td>${
+    esc(typeof value === "object" && value !== null ? JSON.stringify(value) : value ?? "not recorded")}</td></tr>`).join("")}</table>`;
+}
+
+function resultsTable(configurations) {
+  const counters = [...new Set(configurations.flatMap((c) => Object.keys(c.results.counts)))].filter((k) => k !== "correct");
+  const sums = [...new Set(configurations.flatMap((c) => Object.keys(c.results.sums)))].filter((k) => k !== "attempts");
+  const head = ["Configuration", "Finished", "Accuracy", ...counters, "Failed", "Retries", ...sums];
+  return `<table><tr>${head.map((h, i) => `<th class="${i ? "num" : ""}">${esc(h)}</th>`).join("")}</tr>
+    ${configurations.map((c) => `<tr><td>${esc(c.id)}</td><td class="num">${c.results.finished}</td>
+      <td class="num">${c.results.accuracy == null ? "–" : (100 * c.results.accuracy).toFixed(1) + " %"}</td>
+      ${counters.map((k) => `<td class="num">${c.results.counts[k] ?? 0}</td>`).join("")}
+      <td class="num">${c.results.failed}</td><td class="num">${c.results.retries}</td>
+      ${sums.map((k) => `<td class="num">${fmt(c.results.sums[k], Number.isInteger(c.results.sums[k]) ? 0 : 3)}</td>`).join("")}</tr>`).join("")}
+  </table>`;
+}
+
+function runningCard(r) {
+  if (!r) return `<p class="muted">Nothing is running right now.</p>`;
+  const scale = Math.max(r.timeout_seconds || 0, r.elapsed_seconds, (r.usual_seconds || r.expected_seconds || 0) * 1.5) || 1;
+  const at = (s) => `${Math.min(100, 100 * s / scale)}%`;
+  const usual = r.usual_seconds ?? r.expected_seconds;
+  const over = usual && r.elapsed_seconds > 3 * usual;
+  return `<div><strong>${esc(r.configuration)}</strong> · item <strong>${esc(r.item)}</strong> (${r.position} of ${r.total})
+      ${r.phase ? ` · phase <strong>${esc(r.phase.phase)}</strong>${r.phase.done != null ? ` ${r.phase.done}/${r.phase.total ?? "?"}` : ""}` : ""}</div>
+    <div class="timeline" role="img" aria-label="Elapsed ${duration(r.elapsed_seconds)} of usual ${duration(usual)} and timeout ${duration(r.timeout_seconds)}">
+      <div class="elapsed" style="width:${at(r.elapsed_seconds)}"></div>
+      ${usual ? `<div class="mark" style="left:${at(usual)}" title="usual item time"></div>` : ""}
+      ${r.timeout_seconds ? `<div class="mark timeout" style="left:calc(${at(r.timeout_seconds)} - 2px)" title="request timeout"></div>` : ""}
+    </div>
+    <div class="legend-line"><span><span class="swatch" style="background:var(--series-1)"></span>elapsed ${duration(r.elapsed_seconds)}</span>
+      <span>| usual ${duration(usual)}${r.usual_seconds == null ? ` (${esc(r.usual_source)})` : ""}</span>
+      <span style="color:var(--critical)">| timeout ${duration(r.timeout_seconds)}</span>
+      ${over ? `<span class="stale">running over 3× the usual time: possibly thinking without end</span>` : ""}</div>`;
+}
+
+function stats(items) {
+  return `<div class="stats">${items.map(([label, value]) => `<div class="stat"><div class="value">${esc(value)}</div><div class="label">${esc(label)}</div></div>`).join("")}</div>`;
+}
+
+function chart(target, title, data, series, opts = {}) {
+  const box = document.createElement("div");
+  box.innerHTML = `<div class="chart-title">${esc(title)}</div>`;
+  target.appendChild(box);
+  const width = Math.max(240, target.clientWidth / (opts.columns || 1) - 16);
+  const axis = {stroke: css("--text-secondary"), grid: {stroke: css("--grid"), width: 1}, ticks: {stroke: css("--grid")}};
+  const plot = new uPlot({
+    width, height: opts.height || 160,
+    scales: {x: {time: opts.time !== false}},
+    axes: [axis, {...axis, size: 50}],
+    cursor: {points: {size: 8}},
+    series: [{label: opts.xLabel || "time", value: opts.xValue}, ...series],
+  }, data, box);
+  charts.push(plot);
+}
+
+const MACHINE = [["gpu_percent", "GPU %", "%"], ["vram_used_mb", "VRAM used", "MB"], ["temperature_c", "GPU temperature", "°C"],
+                 ["power_w", "Power draw", "W"], ["ram_used_mb", "RAM used", "MB"]];
+
+function renderDetail(d) {
+  if (!d) { app.innerHTML = `<div class="card empty muted">No such session.</div>`; return; }
+  const scrollY = window.scrollY;
+  const tableOpen = document.querySelector("details")?.open;
+  const eventsScroll = document.querySelector(".events")?.scrollTop || 0;
+  charts.splice(0).forEach((c) => c.destroy());
+  const running = d.configurations.find((c) => c.status === "running") || d.configurations.find((c) => c.status !== "done") || d.configurations[d.configurations.length - 1];
+  const m = d.machine.latest || {};
+  const perConfig = d.speed.per_configuration;
+  app.innerHTML = `
+  <div class="grid">
+    <div class="card wide">
+      <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap">
+        <div><div>${stateBadge(d)} <strong style="margin-left:8px">${esc(d.title)}</strong></div>
+          <div class="muted">${esc(d.id)} · ${esc(d.kind)} · last heartbeat ${d.machine.last_heartbeat ? time(d.machine.last_heartbeat) : "–"}</div>${stopLine(d)}</div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>1 · Progress</h2>
+      ${d.eta ? `<div class="eta">${esc(d.eta.text.split(" (assumed")[0])}${d.eta.assumed ? `<span class="tag">assumed</span>` : ""}</div>` : `<div class="eta">${d.state === "completed" ? "Done" : ""}</div>`}
+      ${progressRow("Overall", d.progress.done, d.progress.total, 0)}
+      <div class="chart-title" style="margin-top:10px">Per Run configuration</div>
+      ${d.configurations.map((c, i) => progressRow(c.id, c.done, c.total, i) +
+        `<div class="muted" style="margin:-4px 0 6px 150px;font-size:12px">${esc(c.status)} · item ≈ ${duration(c.item_band.low)}–${duration(c.item_band.high)} (${esc(c.item_band.source)}) · left ${c.done >= c.total ? "–" : duration(c.remaining.low) + " – " + duration(c.remaining.high)}${c.remaining.assumed && c.done < c.total ? `<span class="tag">assumed</span>` : ""}</div>`).join("")}
+      ${Object.keys(d.progress.per_runtime).length === d.configurations.length ? "" : `<div class="chart-title" style="margin-top:10px">Per Runtime</div>
+      ${Object.entries(d.progress.per_runtime).map(([name, p], i) => progressRow(name, p.done, p.total, i)).join("")}`}
+    </div>
+    <div class="card">
+      <h2>6 · Running item</h2>
+      ${runningCard(d.running)}
+      <h2 style="margin-top:18px">5 · Machine now</h2>
+      ${stats([["GPU", m.gpu_percent == null ? "–" : fmt(m.gpu_percent, 0) + " %"],
+               ["VRAM", m.vram_used_mb == null ? "–" : fmt(m.vram_used_mb / 1024) + " / " + fmt(m.vram_total_mb / 1024) + " GB"],
+               ["Temperature", m.temperature_c == null ? "–" : fmt(m.temperature_c, 0) + " °C"],
+               ["Power", m.power_w == null ? "–" : fmt(m.power_w, 0) + " W"],
+               ["RAM", m.ram_used_mb == null ? "–" : fmt(m.ram_used_mb / 1024) + " / " + fmt(m.ram_total_mb / 1024) + " GB"],
+               ["Thermal throttling", d.machine.thermal_throttling_seen == null ? "unknown" : d.machine.thermal_throttling_seen ? "seen" : "none"]])}
+    </div>
+    <div class="card">
+      <h2>2 · Settings of ${esc(running ? running.id : "–")}</h2>
+      ${running ? settingsTable(running.settings) : ""}
+    </div>
+    <div class="card">
+      <h2>3 · Live results</h2>
+      <div style="overflow-x:auto">${resultsTable(d.configurations)}</div>
+      ${d.cost ? `<h2 style="margin-top:18px">8 · API cost</h2>${stats([
+        ["So far", "$" + fmt(d.cost.so_far_usd, 2)],
+        ["Expected total", "$" + fmt(d.cost.expected_total_usd.low, 2) + " – " + fmt(d.cost.expected_total_usd.high, 2)],
+        ["Rate-limit waits", duration(d.cost.rate_limit_wait_seconds)]])}` : ""}
+    </div>
+    <div class="card wide">
+      <h2>4 · Speed</h2>
+      ${stats(d.configurations.flatMap((c) => [
+        [`${c.id} tok/s`, fmt(perConfig[c.id].tokens_per_second)],
+        [`${c.id} load`, perConfig[c.id].load_seconds.length ? perConfig[c.id].load_seconds.map((s) => fmt(s) + " s").join(", ") : "–"],
+        [`${c.id} median item`, duration(perConfig[c.id].median_item_seconds)]]))}
+      <div id="speed-charts" class="small-multiples" style="margin-top:12px"></div>
+      <details><summary class="muted">Item times as a table</summary>
+        <table><tr><th>Finished</th><th>Configuration</th><th>Item</th><th class="num">Seconds</th><th class="num">tok/s</th></tr>
+        ${d.speed.items.slice(-100).reverse().map((i) => `<tr><td>${new Date(i.t * 1000).toLocaleTimeString()}</td><td>${esc(i.configuration)}</td><td>${esc(i.item)}${i.from_journal ? " <span class=muted>(journal)</span>" : ""}</td><td class="num">${fmt(i.seconds)}</td><td class="num">${fmt(i.tokens_per_second)}</td></tr>`).join("")}</table>
+      </details>
+    </div>
+    <div class="card wide">
+      <h2>5 · Machine state over the session</h2>
+      <div id="machine-charts" class="small-multiples"></div>
+    </div>
+    <div class="card wide">
+      <h2>7 · Event log</h2>
+      <div class="events"><table>${d.events.slice().reverse().map((e) => {
+        const {t, type, ...rest} = e;
+        return `<tr><td class="muted">${time(t)}</td><td>${esc(type)}</td><td>${esc(Object.entries(rest).map(([k, v]) => `${k}=${typeof v === "object" ? JSON.stringify(v) : v}`).join("  "))}</td></tr>`;
+      }).join("")}</table></div>
+    </div>
+  </div>`;
+
+  // Per-item charts: one series per Run configuration, in plan order, never more than the two validated slots' worth per colour.
+  const speed = document.getElementById("speed-charts");
+  const items = d.speed.items.filter((i) => !i.from_journal);
+  if (items.length) {
+    const xs = items.map((i) => i.t);
+    const bySeries = (field) => d.configurations.map((c) => items.map((i) => i.configuration === c.id ? i[field] : null));
+    const series = (unit) => d.configurations.map((c, i) => ({label: c.id, stroke: seriesColor(i), width: 0,
+      points: {show: true, size: 8, fill: seriesColor(i), stroke: css("--surface-1")}, value: (u, v) => v == null ? "–" : `${fmt(v)} ${unit}`}));
+    chart(speed, "Seconds per item", [xs, ...bySeries("seconds")], series("s"), {columns: 2});
+    chart(speed, "Tokens per second per item", [xs, ...bySeries("tokens_per_second")], series("tok/s"), {columns: 2});
+  } else {
+    speed.innerHTML = `<p class="muted">No item measured in this session yet.</p>`;
+  }
+
+  const machine = document.getElementById("machine-charts");
+  const s = d.machine.series;
+  const shown = MACHINE.filter(([k]) => s[k] && s[k].some((v) => v != null));
+  if (!shown.length) machine.innerHTML = `<p class="muted">No machine-state samples yet.</p>`;
+  for (const [k, title, unit] of shown) {
+    chart(machine, `${title} (${unit})`, [s.t, s[k]],
+      [{label: title, stroke: css("--series-1"), width: 2, value: (u, v) => v == null ? "–" : `${fmt(v)} ${unit}`}], {columns: 3, height: 140});
+  }
+  if (tableOpen) document.querySelector("details").open = true;
+  document.querySelector(".events").scrollTop = eventsScroll;
+  window.scrollTo(0, scrollY);
+}
+
+function route() {
+  const match = location.hash.match(/^#\/session\/(.+)$/);
+  if (match) {
+    const id = decodeURIComponent(match[1]);
+    listen(`stream/sessions/${encodeURIComponent(id)}`, renderDetail);
+  } else {
+    listen("stream/sessions", renderList);
+  }
+}
+window.addEventListener("hashchange", route);
+route();
+</script>
+</body>
+</html>
