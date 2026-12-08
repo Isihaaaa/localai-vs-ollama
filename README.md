@@ -177,6 +177,28 @@ builds static images from `results/` only, with Hungarian labels, into `docs/cha
 - Reference results are read from `results/reference/`, speed measurements from `kind: speed-run` files (one entry per Runtime and concurrency level: `runtime`, `concurrency`, `tokens_per_second`).
 - `--machine-id` limits the local runs to one machine.
 
+### Offline proof and the chat demo
+
+`docker-compose.offline.yml` runs LocalAI, Ollama and Open WebUI on an internal Docker network (`internal: true`) with no route to the internet. Open WebUI is connected to both Runtimes, and deliberately not to the Reference model. Start the normal stack once online first, so the Model files, LocalAI's llama.cpp backend and the Ollama registrations are in their volumes, and pull the two extra images while still online:
+
+```powershell
+docker compose -f docker-compose.yml -f docker-compose.offline.yml pull open-webui gateway
+```
+
+Then switch to the offline stack (this recreates the Runtime containers; the volumes stay):
+
+```powershell
+docker compose -f docker-compose.yml -f docker-compose.offline.yml up -d localai ollama open-webui gateway
+```
+
+Open WebUI is at http://localhost:3000 with no login; the Core model shows up twice, as `qwen3.5-9b` (LocalAI) and `qwen3.5-9b:latest` (Ollama). A small nginx `gateway` is the only container on a normal network too: it publishes ports 3000, 8080 and 11434 to this machine only, so the harness keeps working, and forwards nothing else. It is the one container that can reach the internet, and the check below does not probe it. Restart it (`... restart gateway`) after recreating another container.
+
+```powershell
+uv run harness offline-check
+```
+
+proves the cut-off: from inside each of the three containers it opens a TCP connection to `1.1.1.1:443` and to `huggingface.co:443`, which must fail, and to its peers (Open WebUI to both Runtimes), which must succeed, so a stopped container cannot pass as offline. It exits non-zero on any failed probe. Run it with Wi-Fi on for the stronger proof: the report says whether this machine itself was online. Back to the normal stack: `docker compose up -d` (and `docker compose -f docker-compose.yml -f docker-compose.offline.yml down open-webui gateway`).
+
 ### Unattended nights (Windows)
 
 Each night's measurements are a plain list of harness commands in `scripts/nights/night-<n>.ps1`. One command registers a one-shot Task Scheduler task that runs a night script:
