@@ -1,4 +1,4 @@
-"""Command line entry point: ``uv run harness doctor`` / ``skeleton`` / ``gsm8k`` / ``mmlu`` / ``charts``."""
+"""Command line entry point: ``uv run harness doctor`` / ``skeleton`` / ``gsm8k`` / ``mmlu`` / ``reference`` / ``charts``."""
 
 import argparse
 import sys
@@ -68,6 +68,7 @@ def main(argv: list[str] | None = None) -> int:
     _add_run_arguments(skeleton)
     for benchmark in BENCHMARKS.values():
         _add_benchmark_command(commands, benchmark)
+    _add_reference_command(commands)
     charts = commands.add_parser("charts", help="Chart images for the deck from results/ only")
     charts.add_argument("--lang", choices=["hu", "en"], default="hu", help="Label language (default: hu)")
     charts.add_argument(
@@ -79,6 +80,8 @@ def main(argv: list[str] | None = None) -> int:
         return _doctor(args)
     if args.command == "charts":
         return _charts(args)
+    if args.command == "reference":
+        return _reference(args)
     if args.command in BENCHMARKS:
         return _run(BENCHMARKS[args.command], args)
     return _skeleton(args)
@@ -131,6 +134,27 @@ def _add_benchmark_command(
         help="Ask only this Runtime; repeat for several (default: all)",
     )
     _add_run_arguments(command)
+
+
+def _add_reference_command(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
+    from harness.reference import REFERENCE_MODELS
+
+    command = commands.add_parser(
+        "reference",
+        help="A Benchmark asked of a Reference model (Claude) over the Anthropic API; needs credentials and costs money",
+    )
+    command.add_argument("benchmark", choices=list(BENCHMARKS), help="The Benchmark to ask")
+    command.add_argument("--model", choices=list(REFERENCE_MODELS), required=True, help="The Reference model")
+    command.add_argument(
+        "--thinking",
+        choices=[mode.value for mode in ThinkingMode],
+        default=ThinkingMode.ON.value,
+        help="Thinking mode (default: on). claude-opus-5-5 cannot switch thinking off: off is its effort 'low'",
+    )
+    command.add_argument("--subset", type=int, help="The same reproducible Subset as the local runs (default: full split)")
+    command.add_argument("--start", type=int, help="First test question index of a range")
+    command.add_argument("--count", type=int, help="Number of questions in the range")
+    command.add_argument("--yes", action="store_true", help="Skip the cost confirmation (for unattended runs)")
 
 
 def _add_runtime_urls(parser: argparse.ArgumentParser) -> None:
@@ -257,6 +281,71 @@ def _run(benchmark: _Benchmark, args: argparse.Namespace) -> int:
             print("Interrupted. Run the same command again to continue where it stopped.", file=sys.stderr)
             return 130
 
+    print(f"Result written to {path.relative_to(REPO_ROOT)}")
+    return 0
+
+
+def _reference(args: argparse.Namespace) -> int:
+    import anthropic
+
+    from harness.reference import API_DEFAULTS, REFERENCE_MODELS, RESULTS_DIR, ClaudeReference, estimate_cost
+
+    benchmark = BENCHMARKS[args.benchmark]
+    split = benchmark.test_split()
+    try:
+        indices, selection = select_problems(
+            benchmark.count(split), subset=args.subset, start=args.start, count=args.count
+        )
+    except ValueError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    problems = benchmark.load(split, indices)
+    model = REFERENCE_MODELS[args.model]
+    thinking_mode = ThinkingMode(args.thinking)
+
+    print(f"Estimated cost: {estimate_cost(model, problems, thinking_mode).describe(model)}")
+    if not args.yes:
+        if not sys.stdin.isatty():
+            print("error: not confirmed; pass --yes to run without asking.", file=sys.stderr)
+            return 2
+        try:
+            answer = input("Start the reference run? [y/N] ")
+        except EOFError:
+            answer = ""
+        if answer.strip().lower() not in ("y", "yes"):
+            print("Not started.")
+            return 1
+
+    try:
+        client = anthropic.Anthropic(timeout=REQUEST_TIMEOUT_S)
+    except anthropic.AnthropicError as error:
+        print(f"error: no Anthropic credentials ({error}). Run `ant auth login` or set ANTHROPIC_API_KEY.", file=sys.stderr)
+        return 1
+    reference = ClaudeReference(client, model)
+    machine = describe_machine(LocalHost(), machine_id=RESULTS_DIR)
+    try:
+        path = run_benchmark(
+            runtimes=[reference],
+            model=model.id,
+            model_file=model.model_file(),
+            thinking_mode=thinking_mode,
+            reasoning_effort=model.reasoning_effort(thinking_mode),
+            sampling=API_DEFAULTS,
+            benchmark=benchmark.name,
+            problems=problems,
+            selection=selection,
+            machine=machine,
+            results_dir=REPO_ROOT / "results",
+            raw_dir=REPO_ROOT / "runs",
+            now=datetime.now(UTC),
+            progress=_print_progress,
+        )
+    except (RuntimeUnavailable, RuntimeRequestFailed, RunInterrupted) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("Interrupted. Run the same command again to continue where it stopped.", file=sys.stderr)
+        return 130
     print(f"Result written to {path.relative_to(REPO_ROOT)}")
     return 0
 
