@@ -9,8 +9,25 @@ its Model file.
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from harness.model_file import ModelFile
 from harness.runtimes import ThinkingMode
 from harness.sampling import GREEDY, SEED, VENDOR, SamplingProfile
+
+
+@dataclass(frozen=True)
+class VllmCheckpoint:
+    """The build of a Model that vLLM serves (#30): not the GGUF file LocalAI and Ollama load.
+
+    Must match the ``vllm`` service in ``docker-compose.yml``. A different Model file and
+    Quantization, so vLLM's speed is comparable but its accuracy is indicative only.
+    """
+
+    repo: str
+    revision: str
+    quantization: str
+
+    def model_file(self) -> ModelFile:
+        return ModelFile(name=self.repo, sha256=None, revision=self.revision, quantization=self.quantization)
 
 
 @dataclass(frozen=True)
@@ -25,6 +42,8 @@ class Model:
     reasoning_efforts: Mapping[ThinkingMode, str] = field(default_factory=dict)
     """The ``reasoning_effort`` sent for a Thinking mode, where it differs from
     ``ThinkingMode.reasoning_effort`` (``high`` / ``none``)."""
+    vllm: VllmCheckpoint | None = None
+    """What vLLM serves for this Model; ``None`` if it is not set up for vLLM."""
 
     def reasoning_effort(self, mode: ThinkingMode) -> str:
         return self.reasoning_efforts.get(mode, mode.reasoning_effort)
@@ -35,6 +54,14 @@ CORE_MODEL = Model(
     model_file="Qwen3.5-9B-Q4_K_M.gguf",
     ollama_modelfile="Modelfile",
     profiles={"vendor": VENDOR, "greedy": GREEDY},
+    # Red Hat's llm-compressor build: compressed-tensors, not AWQ, which crashes vLLM on
+    # Qwen3.5's DeltaNet layers (github.com/intel/auto-round/issues/1496). Not an official
+    # Qwen release.
+    vllm=VllmCheckpoint(
+        repo="RedHatAI/Qwen3.5-9B-quantized.w4a16",
+        revision="bc9c6d5d9bf95c1072b4c245a861d24f3848b6ea",
+        quantization="W4A16, compressed-tensors",
+    ),
 )
 
 
