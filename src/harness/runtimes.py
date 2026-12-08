@@ -4,7 +4,12 @@ Chat goes through ``/v1/chat/completions`` on both. Version and model
 unloading use each Runtime's own endpoints.
 """
 
+import json
+import time
 from abc import ABC, abstractmethod
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
@@ -60,6 +65,8 @@ class RuntimeRequestFailed(RuntimeError):
 class Runtime(ABC):
     name: str
     _version_path: str
+    keeps_model_loaded = False
+    """True for a Runtime that loads its one Model at start and cannot unload it (vLLM)."""
 
     def __init__(self, http: httpx.Client, base_url: str) -> None:
         self._http = http
@@ -109,6 +116,57 @@ class Runtime(ABC):
         body: dict[str, Any] = response.json()
         return body
 
+    def stream_chat(
+        self,
+        model: str,
+        prompt: str,
+        reasoning_effort: str,
+        sampling: SamplingProfile,
+        *,
+        max_tokens: int,
+        clock: Callable[[], float] = time.perf_counter,
+    ) -> "StreamTiming":
+        """Send one user message as a streamed request and time it (speed measurements, #10).
+
+        The first token is the first chunk carrying text, answer or reasoning. The
+        token count comes from the final usage chunk where the Runtime sends one,
+        else from the number of chunks carrying text (llama.cpp streams one token
+        per chunk).
+        """
+        request = self._chat_request(model, prompt, reasoning_effort, sampling)
+        request.update(max_tokens=max_tokens, stream=True, stream_options={"include_usage": True})
+        path = "/v1/chat/completions"
+        first_token: float | None = None
+        chunks = 0
+        usage_tokens: int | None = None
+        with self._transport_errors("POST", path):
+            started = clock()
+            with self._http.stream("POST", f"{self._base_url}{path}", json=request) as response:
+                if response.is_error:
+                    response.read()
+                    self._raise_for_status("POST", path, response)
+                for line in response.iter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    data = line[len("data:"):].strip()
+                    if data == "[DONE]":
+                        break
+                    chunk = json.loads(data)
+                    usage = chunk.get("usage") or {}
+                    if usage.get("completion_tokens") is not None:
+                        usage_tokens = int(usage["completion_tokens"])
+                    if _chunk_text(chunk):
+                        chunks += 1
+                        if first_token is None:
+                            first_token = clock()
+            finished = clock()
+        return StreamTiming(
+            seconds=finished - started,
+            time_to_first_token=None if first_token is None else first_token - started,
+            completion_tokens=chunks if usage_tokens is None else usage_tokens,
+            tokens_counted_from="chunks" if usage_tokens is None else "usage",
+        )
+
     def _chat_request(
         self, model: str, prompt: str, reasoning_effort: str, sampling: SamplingProfile
     ) -> dict[str, Any]:
@@ -125,8 +183,17 @@ class Runtime(ABC):
         """Free the model's memory so the next Runtime has the VRAM to itself."""
 
     def _request(self, method: str, path: str, *, check: bool = True, **kwargs: Any) -> httpx.Response:
-        try:
+        with self._transport_errors(method, path):
             response = self._http.request(method, f"{self._base_url}{path}", **kwargs)
+        if check and response.is_error:
+            self._raise_for_status(method, path, response)
+        return response
+
+    @contextmanager
+    def _transport_errors(self, method: str, path: str) -> Iterator[None]:
+        """Turn httpx's connection and timeout errors into the Runtime's own."""
+        try:
+            yield
         except httpx.TimeoutException as error:
             raise RuntimeTimeout(
                 f"{self.name} {method} {path} timed out ({type(error).__name__})."
@@ -136,13 +203,13 @@ class Runtime(ABC):
                 f"{self.name} at {self._base_url} is not reachable ({error}). "
                 "Is it running? Check `docker compose ps`."
             ) from error
-        if check and response.is_error:
-            raise RuntimeRequestFailed(
-                f"{self.name} {method} {path} failed with HTTP {response.status_code}: "
-                f"{response.text[:500]}. Check `docker compose logs {self.name}`.",
-                status_code=response.status_code,
-            )
-        return response
+
+    def _raise_for_status(self, method: str, path: str, response: httpx.Response) -> None:
+        raise RuntimeRequestFailed(
+            f"{self.name} {method} {path} failed with HTTP {response.status_code}: "
+            f"{response.text[:500]}. Check `docker compose logs {self.name}`.",
+            status_code=response.status_code,
+        )
 
 
 class LocalAI(Runtime):
@@ -150,7 +217,11 @@ class LocalAI(Runtime):
     _version_path = "/version"
 
     def unload(self, model: str) -> None:
-        self._request("POST", "/backend/shutdown", json={"model": model})
+        path = "/backend/shutdown"
+        response = self._request("POST", path, check=False, json={"model": model})
+        # 404: the model is not loaded, which is what unloading is for.
+        if response.is_error and response.status_code != 404:
+            self._raise_for_status("POST", path, response)
 
 
 class Ollama(Runtime):
@@ -170,6 +241,7 @@ class Vllm(Runtime):
 
     name = "vllm"
     _version_path = "/version"
+    keeps_model_loaded = True
 
     def unload(self, model: str) -> None:
         """Nothing to do: vLLM has no unload endpoint and serves only this Model."""
@@ -185,6 +257,37 @@ class Vllm(Runtime):
         # vLLM's name for llama.cpp's repeat_penalty; it ignores fields it does not know.
         request["repetition_penalty"] = request.pop("repeat_penalty")
         return request
+
+
+@dataclass(frozen=True)
+class StreamTiming:
+    """How long one streamed request took, and how many tokens it produced."""
+
+    seconds: float
+    time_to_first_token: float | None
+    """None if the Runtime streamed no text at all."""
+    completion_tokens: int
+    """Reasoning included."""
+    tokens_counted_from: str
+    """``usage`` (the Runtime's own count) or ``chunks`` (one token per streamed chunk)."""
+
+    @property
+    def decode_tokens_per_second(self) -> float | None:
+        """Generation speed once the first token is out: prompt processing and queueing excluded."""
+        if self.time_to_first_token is None or self.completion_tokens < 2:
+            return None
+        decode_seconds = self.seconds - self.time_to_first_token
+        return (self.completion_tokens - 1) / decode_seconds if decode_seconds > 0 else None
+
+
+def _chunk_text(chunk: dict[str, Any]) -> str:
+    """The text a streamed chunk carries: answer or reasoning."""
+    text = ""
+    for choice in chunk.get("choices") or []:
+        message_delta = choice.get("delta") or {}
+        text += str(message_delta.get("content") or "")
+        text += str(message_delta.get("reasoning_content") or message_delta.get("reasoning") or "")
+    return text
 
 
 def message_content(response: dict[str, Any]) -> str:

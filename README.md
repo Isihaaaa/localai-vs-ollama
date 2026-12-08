@@ -148,6 +148,22 @@ docker compose stop vllm
 
 The first start downloads the checkpoint (~11.5 GB, the vision encoder and MTP weights included; about 40 minutes without an `HF_TOKEN`) into the `hf-cache` volume. `--runtime vllm` cannot be combined with the other Runtimes. The result file records the repo, revision and Quantization under `model_file`, and the vLLM version under `runtime_versions`. The Thinking mode is switched with `chat_template_kwargs.enable_thinking`, because vLLM does not map `reasoning_effort` onto Qwen's switch; the Reasoned count shows whether it was honoured. Only the Core model is set up for vLLM.
 
+### Speed and concurrency
+
+```powershell
+uv run harness speed
+```
+
+measures the Core model on LocalAI, then on Ollama (never at the same time), with the Model file fully in VRAM, Thinking mode off and the `vendor` Sampling profile. For each Runtime it records:
+
+- **Load time:** the model is unloaded and loaded again `--loads` times (default 3).
+- **Memory:** VRAM in use (`nvidia-smi`, all GPUs) before and after loading and the highest reading after each concurrency level, and the Runtime container's RAM (`docker stats`). Both are empty where those tools are missing (macOS).
+- **Speed at 1, 4 and 8 concurrent requests:** after one warm-up request that is not measured, `--rounds` rounds (default 3) per level, each sending that many streamed requests of up to `--max-tokens` (default 512) at once. Each request opens with its own number, so none reuses another's cached prompt. Per request: time to first token and decode tokens/s (after the first token). Per round: throughput, all completion tokens over the round's wall time.
+
+Every metric is stored with its spread (`n`, `mean`, `median`, `stdev`, `min`, `max`), and each round's raw timings are kept, in `results/MACHINE_ID/STAMP-speed-MODEL.json` (`kind: speed-run`). The speed chart plots the mean throughput per level. Token counts come from the Runtime's usage report, or else from the number of streamed chunks (`tokens_counted_from`). vLLM is measured alone (`--runtime vllm`, the other Runtimes stopped); it keeps its model loaded, so it has no load time. The VRAM + RAM offload Hardware profile (Qwen3.6-35B-A3B) comes after the presentation.
+
+How many requests a Runtime really serves at once is its own setting, left at its default: the throughput at 4 and 8 shows it.
+
 ### Charts for the deck
 
 ```powershell

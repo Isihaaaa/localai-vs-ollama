@@ -1,4 +1,4 @@
-"""Command line entry point: ``uv run harness doctor`` / ``skeleton`` / ``gsm8k`` / ``mmlu`` / ``reference`` / ``charts``."""
+"""Command line entry point: ``uv run harness doctor`` / ``skeleton`` / ``gsm8k`` / ``mmlu`` / ``reference`` / ``speed`` / ``charts``."""
 
 import argparse
 import sys
@@ -70,6 +70,7 @@ def main(argv: list[str] | None = None) -> int:
     for benchmark in BENCHMARKS.values():
         _add_benchmark_command(commands, benchmark)
     _add_reference_command(commands)
+    _add_speed_command(commands)
     charts = commands.add_parser("charts", help="Chart images for the deck from results/ only")
     charts.add_argument("--lang", choices=["hu", "en"], default="hu", help="Label language (default: hu)")
     charts.add_argument(
@@ -83,6 +84,8 @@ def main(argv: list[str] | None = None) -> int:
         return _charts(args)
     if args.command == "reference":
         return _reference(args)
+    if args.command == "speed":
+        return _speed(args)
     if args.command in BENCHMARKS:
         return _run(BENCHMARKS[args.command], args)
     return _skeleton(args)
@@ -160,6 +163,39 @@ def _add_reference_command(commands: "argparse._SubParsersAction[argparse.Argume
     command.add_argument("--start", type=int, help="First test question index of a range")
     command.add_argument("--count", type=int, help="Number of questions in the range")
     command.add_argument("--yes", action="store_true", help="Skip the cost confirmation (for unattended runs)")
+
+
+def _add_speed_command(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
+    from harness.speed import CONCURRENCY_LEVELS, LOADS, MAX_TOKENS, ROUNDS
+
+    command = commands.add_parser(
+        "speed",
+        help=(
+            "Tokens/s, time to first token, load time and memory, at "
+            + " / ".join(str(level) for level in CONCURRENCY_LEVELS)
+            + " concurrent requests, on each Runtime in turn"
+        ),
+    )
+    command.add_argument(
+        "--model", choices=list(MODELS), default=CORE_MODEL.name, help=f"The Model (default: {CORE_MODEL.name})"
+    )
+    command.add_argument(
+        "--runtime",
+        action="append",
+        choices=[LocalAI.name, Ollama.name, Vllm.name],
+        help=f"Measure only this Runtime; repeat for several (default: {LocalAI.name} and {Ollama.name}). "
+        f"{Vllm.name} runs alone, with the other Runtimes stopped",
+    )
+    command.add_argument(
+        "--rounds", type=int, default=ROUNDS, help=f"Measured rounds per concurrency level (default: {ROUNDS})"
+    )
+    command.add_argument(
+        "--loads", type=int, default=LOADS, help=f"Model loads timed per Runtime (default: {LOADS})"
+    )
+    command.add_argument(
+        "--max-tokens", type=int, default=MAX_TOKENS, help=f"Token limit of each request (default: {MAX_TOKENS})"
+    )
+    _add_run_arguments(command)
 
 
 def _add_runtime_urls(parser: argparse.ArgumentParser) -> None:
@@ -373,6 +409,45 @@ def _reference(args: argparse.Namespace) -> int:
     except KeyboardInterrupt:
         print("Interrupted. Run the same command again to continue where it stopped.", file=sys.stderr)
         return 130
+    print(f"Result written to {path.relative_to(REPO_ROOT)}")
+    return 0
+
+
+def _speed(args: argparse.Namespace) -> int:
+    from harness.speed import THINKING_MODE, HostMemory, run_speed
+
+    if min(args.rounds, args.loads, args.max_tokens) < 1:
+        print("error: --rounds, --loads and --max-tokens must be at least 1.", file=sys.stderr)
+        return 2
+    model = MODELS[args.model]
+    host = LocalHost()
+    with httpx.Client(timeout=REQUEST_TIMEOUT_S) as http:
+        runtimes = _runtimes(http, args)
+        try:
+            model_file = _model_file(model, runtimes)
+        except ValueError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
+        try:
+            _wait_until_ready(runtimes, model, args.wait)
+            path = run_speed(
+                runtimes=runtimes,
+                model=model.name,
+                model_file=model_file,
+                reasoning_effort=model.reasoning_effort(THINKING_MODE),
+                sampling=model.profiles[VENDOR.name],
+                machine=describe_machine(host, machine_id=args.machine_id),
+                results_dir=REPO_ROOT / "results",
+                now=datetime.now(UTC),
+                memory=HostMemory(host),
+                rounds=args.rounds,
+                loads=args.loads,
+                max_tokens=args.max_tokens,
+                progress=_print_progress,
+            )
+        except (RuntimeUnavailable, RuntimeRequestFailed) as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 1
     print(f"Result written to {path.relative_to(REPO_ROOT)}")
     return 0
 
