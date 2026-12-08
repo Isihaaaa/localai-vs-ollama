@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "kind": "feature-matrix",
+  "started_at": "2026-12-08T21:28:46.871650+00:00",
+  "model": "qwen3.5-9b",
+  "machine": {
+    "machine_id": "nvidia-geforce-rtx-3080-laptop-gpu-3908f7de",
+    "os": "Windows 11 (10.0.26300)",
+    "cpu": "AMD Ryzen 9 5900HX with Radeon Graphics",
+    "memory_gb": 63,
+    "gpus": [
+      {
+        "name": "NVIDIA GeForce RTX 3080 Laptop GPU",
+        "vram_mb": 16384,
+        "driver": "591.44"
+      }
+    ],
+    "script_version": "0.1.0",
+    "script_commit": "bea88df",
+    "platform": "windows-nvidia",
+    "runtime_path": "docker",
+    "model_memory_gb": 16.0,
+    "hardware_tier": "M",
+    "runtime_versions": {
+      "localai": "v4.12.1 (ec9274027eadd552d56f2c6c1fe86cd9216a991a)",
+      "ollama": "0.40.16"
+    }
+  },
+  "features": {
+    "openai_api": "OpenAI API",
+    "tool_calling": "Tool calling",
+    "json_schema": "JSON-schema output",
+    "anthropic_api": "Anthropic API",
+    "embeddings": "Embeddings"
+  },
+  "results": {
+    "localai": {
+      "openai_api": {
+        "verdict": "works",
+        "evidence": "models listed, chat answered 'ready', usage reported"
+      },
+      "tool_calling": {
+        "verdict": "works",
+        "evidence": "tool_calls: get_weather({\"city\": \"Budapest\"})"
+      },
+      "json_schema": {
+        "verdict": "works",
+        "evidence": "matches the schema: { \"age\": 29, \"languages\": [\"Python\", \"JavaScript\", \"Rust\"], \"name\": \"Elena Rossi\" }"
+      },
+      "anthropic_api": {
+        "verdict": "works",
+        "evidence": "/v1/messages answered 'ready'"
+      },
+      "embeddings": {
+        "verdict": "not",
+        "evidence": "HTTP 400: {\"error\":{\"code\":400,\"message\":\"code=400, message=pooling \\\"backend\\\" cannot pass through per-token embeddings: choose \\\"mean\\\", \\\"last\\\" or \\\"decayed_mean\\\", o"
+      }
+    },
+    "ollama": {
+      "openai_api": {
+        "verdict": "works",
+        "evidence": "models listed, chat answered 'ready', usage reported"
+      },
+      "tool_calling": {
+        "verdict": "works",
+        "evidence": "tool_calls: get_weather({\"city\": \"Budapest\"})"
+      },
+      "json_schema": {
+        "verdict": "works",
+        "evidence": "matches the schema: {\n  \"age\": 29,\n  \"languages\": [\n    \"Python\",\n    \"JavaScript\",\n    \"Rust\",\n    \"SQL\"\n  ],\n  \"name\": \"Elena Rossi\"\n}"
+      },
+      "anthropic_api": {
+        "verdict": "works",
+        "evidence": "/v1/messages answered 'ready'"
+      },
+      "embeddings": {
+        "verdict": "not",
+        "evidence": "HTTP 501: {\"error\":{\"message\":\"This server does not support embeddings. Start it with `--embeddings`\",\"type\":\"api_error\",\"param\":null,\"code\":null}}\n"
+      }
+    }
+  }
+}

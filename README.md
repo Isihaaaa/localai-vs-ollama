@@ -157,6 +157,14 @@ uv run harness speed --runtime vllm   # alone, with LocalAI and Ollama stopped
 
 measures the Core model on each Runtime in turn: model load time (unload, then a one-token request; 3 samples), then after one warm-up request, 3 rounds each of 1, 4 and 8 simultaneous streamed requests with the same ~400-word prompt, Thinking mode off, greedy decoding and at most 512 tokens. Per level it records the median aggregate throughput (`tokens_per_second`, all tokens over the round's wall time) with its spread, time to first token, per-request tok/s, the GPU's peak used memory (`nvidia-smi`, the whole card, desktop included) and the Runtime container's memory (`docker stats`). The result is a `speed-run` file under `results/`, which `harness charts` draws. Run it when nothing else uses the GPU; it takes about 10-15 minutes for both Runtimes. `--levels`, `--samples` and `--max-tokens` shorten it for a check.
 
+### Feature matrix
+
+```powershell
+uv run harness features
+```
+
+probes each Runtime with one small request per feature (OpenAI API, tool calling, JSON-schema output, Anthropic API, embeddings), records a `works` / `partial` / `not` verdict with its evidence in a `feature-matrix` result file, and regenerates [docs/feature-matrix.md](docs/feature-matrix.md) from it. Add `--runtime vllm` (alone, with vLLM running) to probe vLLM. Takes under a minute; Thinking mode is off.
+
 ### Charts for the deck
 
 ```powershell

@@ -1,4 +1,4 @@
-"""Command line entry point: ``uv run harness doctor`` / ``skeleton`` / ``gsm8k`` / ``mmlu`` / ``reference`` / ``speed`` / ``charts``."""
+"""Command line entry point: ``uv run harness doctor`` / ``skeleton`` / ``gsm8k`` / ``mmlu`` / ``reference`` / ``features`` / ``speed`` / ``charts``."""
 
 import argparse
 import sys
@@ -70,6 +70,16 @@ def main(argv: list[str] | None = None) -> int:
     for benchmark in BENCHMARKS.values():
         _add_benchmark_command(commands, benchmark)
     _add_reference_command(commands)
+    features = commands.add_parser(
+        "features", help="Probe each Runtime's features and regenerate docs/feature-matrix.md"
+    )
+    features.add_argument(
+        "--runtime",
+        action="append",
+        choices=[LocalAI.name, Ollama.name, Vllm.name],
+        help=f"Probe only this Runtime; repeat for several (default: {LocalAI.name} and {Ollama.name})",
+    )
+    _add_run_arguments(features)
     speed = commands.add_parser(
         "speed", help="Speed and resource measurements: load time, TTFT, tok/s at 1 / 4 / 8 concurrent requests"
     )
@@ -99,6 +109,8 @@ def main(argv: list[str] | None = None) -> int:
         return _speed(args)
     if args.command == "reference":
         return _reference(args)
+    if args.command == "features":
+        return _features(args)
     if args.command in BENCHMARKS:
         return _run(BENCHMARKS[args.command], args)
     return _skeleton(args)
@@ -390,6 +402,29 @@ def _reference(args: argparse.Namespace) -> int:
         print("Interrupted. Run the same command again to continue where it stopped.", file=sys.stderr)
         return 130
     print(f"Result written to {path.relative_to(REPO_ROOT)}")
+    return 0
+
+
+def _features(args: argparse.Namespace) -> int:
+    from harness.features import markdown, probe_all, result_document, result_name
+    from harness.results import write_result
+
+    now = datetime.now(UTC)
+    machine = _machine(args)
+    with httpx.Client(timeout=REQUEST_TIMEOUT_S) as http:
+        runtimes = _runtimes(http, args)
+        try:
+            _wait_until_ready(runtimes, CORE_MODEL, args.wait)
+            versions = {r.name: r.version() for r in runtimes}
+            matrix = probe_all(runtimes, CORE_MODEL.name, progress=_print_progress)
+        except (RuntimeUnavailable, RuntimeRequestFailed) as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 1
+    document = result_document(matrix, CORE_MODEL.name, machine, versions, now)
+    path = write_result(REPO_ROOT / "results" / machine.machine_id / result_name(now), document)
+    doc = REPO_ROOT / "docs" / "feature-matrix.md"
+    doc.write_text(markdown(document), encoding="utf-8")
+    print(f"Result written to {path.relative_to(REPO_ROOT)}; {doc.relative_to(REPO_ROOT)} regenerated")
     return 0
 
 
