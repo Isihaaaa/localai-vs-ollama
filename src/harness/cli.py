@@ -1,4 +1,4 @@
-"""Command line entry point: ``uv run harness doctor`` / ``skeleton`` / ``gsm8k`` / ``mmlu`` / ``reference`` / ``features`` / ``speed`` / ``charts``."""
+"""Command line entry point: ``uv run harness doctor`` / ``skeleton`` / ``gsm8k`` / ``mmlu`` / ``reference`` / ``features`` / ``speed`` / ``charts`` / ``offline-check``."""
 
 import argparse
 import sys
@@ -100,7 +100,13 @@ def main(argv: list[str] | None = None) -> int:
         "--out", type=Path, help="Output folder (default: docs/charts, or docs/charts/en with --lang en)"
     )
     charts.add_argument("--machine-id", help="Chart only this machine's local runs (default: every machine)")
+    commands.add_parser(
+        "offline-check",
+        help="Prove the offline stack's containers cannot reach the internet (docker-compose.offline.yml)",
+    )
     args = parser.parse_args(argv)
+    if args.command == "offline-check":
+        return _offline_check()
     if args.command == "doctor":
         return _doctor(args)
     if args.command == "charts":
@@ -249,6 +255,14 @@ def _doctor(args: argparse.Namespace) -> int:
         return 0
     print("Some prerequisites are missing; fix the failed checks above.", file=sys.stderr)
     return 1
+
+
+def _offline_check() -> int:
+    from harness.offline import all_passed, check_offline, docker_probe, format_report, machine_is_online
+
+    results = check_offline(docker_probe)
+    print(format_report(results, machine_online=machine_is_online()))
+    return 0 if all_passed(results) else 1
 
 
 def _charts(args: argparse.Namespace) -> int:
