@@ -148,6 +148,15 @@ docker compose stop vllm
 
 The first start downloads the checkpoint (~11.5 GB, the vision encoder and MTP weights included; about 40 minutes without an `HF_TOKEN`) into the `hf-cache` volume. `--runtime vllm` cannot be combined with the other Runtimes. The result file records the repo, revision and Quantization under `model_file`, and the vLLM version under `runtime_versions`. The Thinking mode is switched with `chat_template_kwargs.enable_thinking`, because vLLM does not map `reasoning_effort` onto Qwen's switch; the Reasoned count shows whether it was honoured. Only the Core model is set up for vLLM.
 
+### Speed and resources
+
+```powershell
+uv run harness speed
+uv run harness speed --runtime vllm   # alone, with LocalAI and Ollama stopped
+```
+
+measures the Core model on each Runtime in turn: model load time (unload, then a one-token request; 3 samples), then after one warm-up request, 3 rounds each of 1, 4 and 8 simultaneous streamed requests with the same ~400-word prompt, Thinking mode off, greedy decoding and at most 512 tokens. Per level it records the median aggregate throughput (`tokens_per_second`, all tokens over the round's wall time) with its spread, time to first token, per-request tok/s, the GPU's peak used memory (`nvidia-smi`, the whole card, desktop included) and the Runtime container's memory (`docker stats`). The result is a `speed-run` file under `results/`, which `harness charts` draws. Run it when nothing else uses the GPU; it takes about 10-15 minutes for both Runtimes. `--levels`, `--samples` and `--max-tokens` shorten it for a check.
+
 ### Charts for the deck
 
 ```powershell
