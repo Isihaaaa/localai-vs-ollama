@@ -6,8 +6,9 @@ default: ADR-0003.
 
 ``top_k``, ``min_p`` and ``repeat_penalty`` are not part of the OpenAI API.
 LocalAI takes them per request; Ollama's OpenAI-compatible endpoint ignores
-them, so both Runtimes' model configs pin them to ``RUNTIME_PINNED`` as well.
-That is why every profile must use those same values.
+them, so both Runtimes' configs of a Model pin them as well. That is why
+every profile of a Model must use the same values (``models.py``).
+The profiles here are the Core model's.
 """
 
 from dataclasses import asdict, dataclass
@@ -17,7 +18,7 @@ from typing import Any
 SEED = 20261119
 
 RUNTIME_PINNED: dict[str, float] = {"top_k": 20, "min_p": 0.0, "repeat_penalty": 1.0}
-"""Must match docker/localai/*.yaml and docker/ollama/Modelfile."""
+"""The Core model's; must match docker/localai/qwen3.5-9b.yaml and docker/ollama/Modelfile."""
 
 
 @dataclass(frozen=True)
@@ -45,5 +46,3 @@ VENDOR = SamplingProfile("vendor", temperature=1.0, top_p=0.95, presence_penalty
 
 GREEDY = SamplingProfile("greedy", temperature=0.0, top_p=1.0, presence_penalty=0.0)
 """Deterministic decoding, kept for the pilot that compares it with ``vendor``."""
-
-PROFILES = {profile.name: profile for profile in (VENDOR, GREEDY)}

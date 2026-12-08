@@ -63,7 +63,7 @@ def run_skeleton(
         runtime.load(model)
         load_seconds = clock() - load_started
         generation_started = clock()
-        response = runtime.chat(model, prompt, THINKING_MODE, SAMPLING)
+        response = runtime.chat(model, prompt, THINKING_MODE.reasoning_effort, SAMPLING)
         generation_seconds = clock() - generation_started
         runtime.unload(model)
 
@@ -85,7 +85,7 @@ def run_skeleton(
         "schema_version": RESULT_SCHEMA_VERSION,
         "kind": "walking-skeleton",
         "started_at": now.isoformat(),
-        **model_fields(model, model_file, THINKING_MODE, SAMPLING),
+        **model_fields(model, model_file, THINKING_MODE, SAMPLING, THINKING_MODE.reasoning_effort),
         "problem": {
             "benchmark": "gsm8k",
             "index": problem.index,

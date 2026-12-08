@@ -65,7 +65,7 @@ An automatically scored measurement on a public dataset, with the same questions
 _Avoid_: test, eval (alone)
 
 **Thinking mode** (HU: gondolkodási mód):
-Whether the model may reason before answering (reasoning / extended thinking, or a prompt asking for step-by-step working) or answers directly.
+Whether the model may reason before answering (reasoning / extended thinking, or a prompt asking for step-by-step working) or answers directly. Switched per request through the **reasoning effort** sent to the Runtime: `high` for on, `none` for off, except for a Model that cannot stop reasoning (gpt-oss), whose off is its lowest effort, `low` (ADR-0004).
 _Avoid_: reasoning, CoT, thinking (alone)
 
 **Sampling profile** (HU: mintavételezési profil):
@@ -332,14 +332,14 @@ sequenceDiagram
     H->>L: GET /v1/models until the model is listed
     H->>O: GET /v1/models until the model is listed
     H->>J: open manifest + journal for this Runtime comparison (run id)
-    Note over H,J: run id = hash of Benchmark, Model, Model file,<br/>Runtimes, Thinking mode, Sampling profile,<br/>max_tokens and the exact prompts.<br/>Same command again = resume.
+    Note over H,J: run id = hash of Benchmark, Model, Model file,<br/>Runtimes, Thinking mode (and its reasoning effort<br/>where the Model differs), Sampling profile,<br/>max_tokens and the exact prompts.<br/>Same command again = resume.
 
     loop each Runtime, strictly one after the other
         H->>J: skip questions already answered
         H->>L: GET version
         H->>L: warm-up request (1 token) = load time
         loop each pending question
-            H->>L: POST /v1/chat/completions (max_tokens 12000, Sampling profile,<br/>reasoning_effort "high" or "none" for Thinking mode on/off)
+            H->>L: POST /v1/chat/completions (max_tokens 12000, Sampling profile,<br/>reasoning_effort for the Thinking mode: "high" / "none",<br/>or "high" / "low" for a Model that cannot switch it off)
             L-->>H: response (content, usage, finish_reason)
             H->>H: drop the think block, extract "Answer: number", compare to reference
             H->>J: append outcome + raw response

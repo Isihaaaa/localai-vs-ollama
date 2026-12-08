@@ -1,0 +1,8 @@
+# gpt-oss-20b for Ollama (#29). Must load the same Model file as docker/localai/gpt-oss-20b.yaml.
+FROM /models/gpt-oss-20b-MXFP4.gguf
+PARAMETER num_ctx 16384
+# Ollama's OpenAI-compatible endpoint ignores these in a request, so they are
+# pinned here, identically in docker/localai/gpt-oss-20b.yaml (harness/models.py GPT_OSS_20B).
+PARAMETER top_k 0
+PARAMETER min_p 0.0
+PARAMETER repeat_penalty 1.0

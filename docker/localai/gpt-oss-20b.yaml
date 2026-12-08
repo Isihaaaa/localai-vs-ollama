@@ -1,0 +1,17 @@
+# gpt-oss-20b for LocalAI (#29). Must load the same Model file as docker/ollama/gpt-oss-20b.Modelfile.
+name: gpt-oss-20b
+backend: llama-cpp
+context_size: 16384
+gpu_layers: 99
+mmap: true
+parameters:
+  model: gpt-oss-20b-MXFP4.gguf
+  # Pinned identically in docker/ollama/gpt-oss-20b.Modelfile, because Ollama takes these
+  # only from there (harness/models.py GPT_OSS_20B). OpenAI recommends temperature 1.0 and
+  # top_p 1.0 with nothing else, so top_k is off and there are no penalties.
+  top_k: 0
+  min_p: 0.0
+  repeat_penalty: 1.0
+template:
+  # Use the chat template embedded in the GGUF (gpt-oss's harmony format), as Ollama does.
+  use_tokenizer_template: true

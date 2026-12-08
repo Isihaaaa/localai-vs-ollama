@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx
 
-from harness.answers import THINK_BLOCK
+from harness.answers import inline_reasoning
 from harness.sampling import SamplingProfile
 
 # Set by the Runtimes' model configs (docker/localai/*.yaml `context_size`,
@@ -37,6 +37,7 @@ class ThinkingMode(StrEnum):
 
     @property
     def reasoning_effort(self) -> str:
+        """The usual switch; a Model that cannot switch reasoning off overrides it (``models``)."""
         return "high" if self is ThinkingMode.ON else "none"
 
 
@@ -96,14 +97,18 @@ class Runtime(ABC):
         )
 
     def chat(
-        self, model: str, prompt: str, thinking_mode: ThinkingMode, sampling: SamplingProfile
+        self, model: str, prompt: str, reasoning_effort: str, sampling: SamplingProfile
     ) -> dict[str, Any]:
-        """Send one user message and return the raw JSON response."""
+        """Send one user message and return the raw JSON response.
+
+        ``reasoning_effort`` is how the Thinking mode is switched for this
+        Model (see ``ThinkingMode`` and ``models.Model.reasoning_effort``).
+        """
         request: dict[str, Any] = {
             "model": model,
             "messages": [{"role": "user", "content": prompt}],
             "max_tokens": MAX_TOKENS,
-            "reasoning_effort": thinking_mode.reasoning_effort,
+            "reasoning_effort": reasoning_effort,
             **sampling.request_fields(),
         }
         response = self._request("POST", "/v1/chat/completions", json=request)
@@ -162,5 +167,4 @@ def has_reasoning(response: dict[str, Any]) -> bool:
     message = response["choices"][0]["message"]
     separate = str(message.get("reasoning") or message.get("reasoning_content") or "")
     # With thinking off, Qwen-style chat templates can still emit an empty <think></think>.
-    inline = THINK_BLOCK.search(str(message.get("content") or ""))
-    return bool(separate.strip()) or bool(inline and inline.group(1).strip())
+    return bool(separate.strip()) or bool(inline_reasoning(str(message.get("content") or "")).strip())
