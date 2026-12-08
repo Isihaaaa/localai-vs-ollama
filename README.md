@@ -119,6 +119,20 @@ uv run harness gsm8k --model gpt-oss-20b --subset 50 --runtime localai
 - **Sampling profile:** `vendor` is OpenAI's recommendation, `temperature 1.0, top_p 1.0` with `top_k` off and no penalties. `greedy` is the same at temperature 0. Pinned on both Runtimes like the Core model's.
 - The Model name goes into the run id and the result file name, so the two Models never resume or overwrite each other's runs.
 
+### Reference results: Claude over the Anthropic API
+
+The same Benchmark, with the same Subset, asked of a Reference model. Needs Anthropic credentials (`ant auth login`, or set `ANTHROPIC_API_KEY`) and **costs money**: the command shows an estimate and asks before it sends anything. No GPU is used, so it can run in the daytime.
+
+```powershell
+uv run harness reference gsm8k --model claude-sonnet-5-5 --subset 200
+uv run harness reference mmlu --model claude-haiku-5-5 --subset 500 --thinking off
+```
+
+- Results go to `results/reference/` and are committed, so local runs and `harness charts` use them with **no API key**. The exact model version (Models API id, display name and release date) is under `runtime_versions`, the date under `started_at`; Claude's own responses stay in `runs/reference/`.
+- **Thinking mode:** on is adaptive thinking at effort `high`. Off is `between_tools` on Claude Sonnet 5.5 and `disabled` on Claude Haiku 5.5. Claude Opus 5.5 cannot switch thinking off, so off is its effort `low`, recorded as `reasoning_effort: low` (as for gpt-oss, ADR-0004).
+- **Sampling:** Claude takes no sampling settings; the run records the API defaults as its `vendor` profile and sends none.
+- `--yes` skips the confirmation, for an unattended run. Interrupted runs resume like local ones.
+
 ### A third Runtime: vLLM (outlook, not part of the comparison)
 
 > **vLLM uses a different Model file and Quantization.** It serves `RedHatAI/Qwen3.5-9B-quantized.w4a16` (W4A16, compressed-tensors, a community quantization, not an official Qwen release), not the GGUF Q4_K_M file LocalAI and Ollama load. Its **speed is comparable**, but its **accuracy is indicative only** and outside the controlled LocalAI-vs-Ollama comparison. The charts say so wherever vLLM appears.
