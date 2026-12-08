@@ -16,13 +16,14 @@ import hashlib
 import json
 import os
 import time
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, TypeVar
 
-from harness.gsm8k import Problem, build_prompt
+from harness.benchmark import BenchmarkQuestion
 from harness.machine import MachineDescription
 from harness.model_file import ModelFile
 from harness.results import (
@@ -46,8 +47,8 @@ from harness.sampling import SamplingProfile
 
 # 2: Thinking mode, Sampling profile, Context window, problem selection, reasoned
 # answers; truncated answers count as wrong.
-RUN_SCHEMA_VERSION = 2
-BENCHMARK = "gsm8k"
+# 3: unparseable answers, and per-subject accuracy for Benchmarks with subjects (MMLU).
+RUN_SCHEMA_VERSION = 3
 
 # Waits before each retry: a restarting container usually answers within two minutes.
 DEFAULT_BACKOFF_SECONDS = (10.0, 30.0, 90.0)
@@ -77,8 +78,8 @@ class RunConfiguration:
     runtime: Runtime
     thinking_mode: ThinkingMode
     sampling: SamplingProfile
-    problems: Sequence[Problem]
-    benchmark: str = BENCHMARK
+    benchmark: str
+    problems: Sequence[BenchmarkQuestion]
 
 
 @dataclass(frozen=True)
@@ -97,8 +98,8 @@ class RuntimeComparison:
     runtimes: Sequence[Runtime]
     thinking_mode: ThinkingMode
     sampling: SamplingProfile
-    problems: Sequence[Problem]
-    benchmark: str = BENCHMARK
+    benchmark: str
+    problems: Sequence[BenchmarkQuestion]
 
     def configurations(self) -> list[RunConfiguration]:
         return [
@@ -123,7 +124,7 @@ class RuntimeComparison:
             "thinking_mode": self.thinking_mode.value,
             "sampling": self.sampling.request_fields(),
             "max_tokens": MAX_TOKENS,
-            "prompts": [(p.index, build_prompt(p)) for p in self.problems],
+            "prompts": [(p.index, p.prompt()) for p in self.problems],
         }
         digest = hashlib.sha256(json.dumps(configuration, sort_keys=True).encode()).hexdigest()[:12]
         return f"{self.benchmark}-{self.model}-{digest}"
@@ -237,7 +238,8 @@ def run_benchmark(
     model_file: ModelFile,
     thinking_mode: ThinkingMode,
     sampling: SamplingProfile,
-    problems: Sequence[Problem],
+    benchmark: str,
+    problems: Sequence[BenchmarkQuestion],
     selection: str,
     machine: MachineDescription,
     results_dir: Path,
@@ -250,7 +252,9 @@ def run_benchmark(
 ) -> Path:
     """Ask every Runtime every problem, resuming a previous attempt if there is one.
 
-    The Runtime comparison is identified by its run id (model, Model file,
+    ``benchmark`` names the Benchmark the problems come from (``gsm8k``,
+    ``mmlu``); each problem knows its prompt and how to score an answer. The
+    Runtime comparison is identified by its run id (Benchmark, model, Model file,
     Runtimes, Thinking mode, Sampling profile and the exact prompts), so rerunning the same
     command resumes it. Runtimes are queried one after the other and each
     unloads the model before the next starts. Returns the path of the result
@@ -260,7 +264,9 @@ def run_benchmark(
     ``progress`` receives one human-readable line per question, retry and
     resumed Runtime, for a person watching a long run.
     """
-    comparison = RuntimeComparison(model, model_file, runtimes, thinking_mode, sampling, problems)
+    comparison = RuntimeComparison(
+        model, model_file, runtimes, thinking_mode, sampling, benchmark, problems
+    )
     run_dir = raw_dir / machine.machine_id / comparison.run_id()
     manifest = _Manifest.open(run_dir / "manifest.json", now)
     journal = _Journal(run_dir / "journal.jsonl")
@@ -302,7 +308,7 @@ def run_benchmark(
 
 def _ask(
     configuration: RunConfiguration,
-    problem: Problem,
+    problem: BenchmarkQuestion,
     run_dir: Path,
     journal: "_Journal",
     retrying: "_Retrying",
@@ -310,7 +316,7 @@ def _ask(
 ) -> _Outcome:
     """Ask one question and journal its outcome, which is also returned."""
     runtime, model = configuration.runtime, configuration.model
-    prompt = build_prompt(problem)
+    prompt = problem.prompt()
 
     def timed_chat() -> tuple[dict[str, Any], float]:
         # Timed per attempt, so failed attempts and backoff waits do not count as generation time.
@@ -326,7 +332,7 @@ def _ask(
         journal.append(failed)
         return failed
 
-    scored = score_response(response, problem.reference)
+    scored = score_response(response, problem)
     _write_atomically(run_dir / runtime.name / f"{problem.index}.json", scored.raw_bytes)
     usage = response.get("usage") or {}
     answered = _Answered(
@@ -505,22 +511,27 @@ def _result(
         ),
         "benchmark": {"name": comparison.benchmark, "questions": len(indices), "selection": selection},
         "machine": machine_field(machine, manifest.runtime_versions),
-        "results": [_aggregate(journal, runtime.name, indices) for runtime in comparison.runtimes],
+        "results": [_aggregate(journal, runtime.name, comparison.problems) for runtime in comparison.runtimes],
     }
 
 
-def _aggregate(journal: _Journal, runtime: str, indices: Sequence[int]) -> dict[str, Any]:
+def _aggregate(journal: _Journal, runtime: str, problems: Sequence[BenchmarkQuestion]) -> dict[str, Any]:
     all_outcomes = journal.outcomes(runtime)
-    outcomes = [all_outcomes[i] for i in sorted(indices)]
+    outcomes = [all_outcomes[p.index] for p in sorted(problems, key=lambda p: p.index)]
     answered = [o for o in outcomes if isinstance(o, _Answered)]
     failed = [o for o in outcomes if isinstance(o, _Failed)]
     correct = sum(1 for o in answered if o.counts_as_correct)
     checksum_lines = "".join(f"{o.index} {o.raw_response_sha256}\n" for o in answered)
+    subjects = _by_subject(problems, all_outcomes)
+    unparseable = [o.index for o in answered if o.extracted is None and not o.truncated]
     return {
         "runtime": runtime,
         "answered": len(answered),
         "correct": correct,
         "failed": len(failed),
+        # Finished answers with no answer to extract, e.g. no option letter; they count as wrong.
+        "unparseable": len(unparseable),
+        "unparseable_indices": unparseable,
         # Attempts beyond the first; journals from before attempts were recorded count as none.
         "retries": sum(o.attempts - 1 for o in outcomes),
         "truncated": sum(1 for o in answered if o.truncated),
@@ -530,6 +541,29 @@ def _aggregate(journal: _Journal, runtime: str, indices: Sequence[int]) -> dict[
         "failures": [{"index": o.index, "error": o.error, "attempts": o.attempts} for o in failed],
         "raw_responses_sha256": hashlib.sha256(checksum_lines.encode("utf-8")).hexdigest(),
         "performance": _performance(answered, journal.cold_load_seconds(runtime)),
+        **({"subjects": subjects} if subjects else {}),
+    }
+
+
+def _by_subject(
+    problems: Sequence[BenchmarkQuestion], outcomes: dict[int, _Outcome]
+) -> dict[str, dict[str, Any]]:
+    """Accuracy per subject, as overall: failed questions count as asked and wrong."""
+    asked: Counter[str] = Counter()
+    correct: Counter[str] = Counter()
+    for problem in problems:
+        if problem.subject is None:
+            continue
+        outcome = outcomes[problem.index]
+        asked[problem.subject] += 1
+        correct[problem.subject] += isinstance(outcome, _Answered) and outcome.counts_as_correct
+    return {
+        subject: {
+            "questions": asked[subject],
+            "correct": correct[subject],
+            "accuracy": round(correct[subject] / asked[subject], 4),
+        }
+        for subject in sorted(asked)
     }
 
 

@@ -1,16 +1,19 @@
-"""Command line entry point: ``uv run harness doctor`` / ``skeleton`` / ``gsm8k``."""
+"""Command line entry point: ``uv run harness doctor`` / ``skeleton`` / ``gsm8k`` / ``mmlu``."""
 
 import argparse
 import sys
 import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
 
+from harness import gsm8k, mmlu
+from harness.benchmark import BenchmarkQuestion
 from harness.benchmark_run import RunInterrupted, run_benchmark
 from harness.doctor import format_checklist, run_checks
-from harness.gsm8k import count_problems, ensure_test_split, load_problem, load_problems, select_problems
 from harness.machine import REPO_ROOT, LocalHost, MachineDescription, describe_machine
 from harness.model_file import ModelFile
 from harness.runtimes import (
@@ -22,6 +25,7 @@ from harness.runtimes import (
     ThinkingMode,
 )
 from harness.sampling import PROFILES, VENDOR
+from harness.selection import select_problems
 from harness.skeleton import run_skeleton
 
 CORE_MODEL = "qwen3.5-9b"
@@ -32,6 +36,29 @@ REQUEST_TIMEOUT_S = 1800
 DOCTOR_TIMEOUT_S = 10
 
 
+@dataclass(frozen=True)
+class _Benchmark:
+    """A Benchmark the harness can run: where its split comes from and how it is read."""
+
+    name: str
+    title: str
+    ensure_split: Callable[[Path], Path]
+    count: Callable[[Path], int]
+    load: Callable[[Path, list[int]], Sequence[BenchmarkQuestion]]
+
+    def test_split(self) -> Path:
+        return self.ensure_split(REPO_ROOT / "data" / self.name / "test.jsonl")
+
+
+BENCHMARKS = {
+    b.name: b
+    for b in [
+        _Benchmark("gsm8k", "GSM8K", gsm8k.ensure_test_split, gsm8k.count_problems, gsm8k.load_problems),
+        _Benchmark("mmlu", "MMLU", mmlu.ensure_test_split, mmlu.count_questions, mmlu.load_questions),
+    ]
+}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="harness")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -40,39 +67,49 @@ def main(argv: list[str] | None = None) -> int:
     skeleton = commands.add_parser("skeleton", help="One GSM8K problem through both Runtimes")
     skeleton.add_argument("--index", type=int, default=0, help="GSM8K test problem index")
     _add_run_arguments(skeleton)
-    gsm8k = commands.add_parser(
-        "gsm8k", help="GSM8K through both Runtimes; rerun the same command to resume an interrupted run"
+    for benchmark in BENCHMARKS.values():
+        _add_benchmark_command(commands, benchmark)
+    args = parser.parse_args(argv)
+    if args.command == "doctor":
+        return _doctor(args)
+    if args.command in BENCHMARKS:
+        return _run(BENCHMARKS[args.command], args)
+    return _skeleton(args)
+
+
+def _add_benchmark_command(
+    commands: "argparse._SubParsersAction[argparse.ArgumentParser]", benchmark: _Benchmark
+) -> None:
+    command = commands.add_parser(
+        benchmark.name,
+        help=f"{benchmark.title} through both Runtimes; rerun the same command to resume an interrupted run",
     )
-    gsm8k.add_argument(
+    command.add_argument(
         "--thinking",
         choices=[mode.value for mode in ThinkingMode],
         default=ThinkingMode.ON.value,
         help="Thinking mode: let the model reason before answering, or not (default: on)",
     )
-    gsm8k.add_argument(
+    command.add_argument(
         "--sampling",
         choices=list(PROFILES),
         default=VENDOR.name,
         help="Sampling profile, pinned identically on every Runtime (default: vendor, Qwen's recommendation)",
     )
-    gsm8k.add_argument(
-        "--subset", type=int, help="A fixed, reproducible subset of this many problems (default: full split)"
+    command.add_argument(
+        "--subset", type=int, help="A fixed, reproducible subset of this many questions (default: full split)"
     )
-    gsm8k.add_argument("--start", type=int, help="First GSM8K test problem index of a range")
-    gsm8k.add_argument("--count", type=int, help="Number of problems in the range (default: all from --start)")
-    gsm8k.add_argument(
+    command.add_argument("--start", type=int, help=f"First {benchmark.title} test question index of a range")
+    command.add_argument(
+        "--count", type=int, help="Number of questions in the range (default: all from --start)"
+    )
+    command.add_argument(
         "--runtime",
         action="append",
         choices=[LocalAI.name, Ollama.name],
         help="Ask only this Runtime; repeat for several (default: all)",
     )
-    _add_run_arguments(gsm8k)
-    args = parser.parse_args(argv)
-    if args.command == "doctor":
-        return _doctor(args)
-    if args.command == "gsm8k":
-        return _gsm8k(args)
-    return _skeleton(args)
+    _add_run_arguments(command)
 
 
 def _add_runtime_urls(parser: argparse.ArgumentParser) -> None:
@@ -91,10 +128,6 @@ def _add_run_arguments(parser: argparse.ArgumentParser) -> None:
 
 def _runtimes(http: httpx.Client, args: argparse.Namespace) -> list[Runtime]:
     return [LocalAI(http, args.localai_url), Ollama(http, args.ollama_url)]
-
-
-def _gsm8k_split() -> Path:
-    return ensure_test_split(REPO_ROOT / "data" / "gsm8k" / "test.jsonl")
 
 
 def _core_model_file() -> ModelFile:
@@ -128,7 +161,7 @@ def _skeleton(args: argparse.Namespace) -> int:
         runtimes = _runtimes(http, args)
         try:
             _wait_until_ready(runtimes, args.wait)
-            problem = load_problem(_gsm8k_split(), args.index)
+            problem = gsm8k.load_problem(BENCHMARKS["gsm8k"].test_split(), args.index)
             path = run_skeleton(
                 runtimes=runtimes,
                 model=CORE_MODEL,
@@ -148,16 +181,16 @@ def _skeleton(args: argparse.Namespace) -> int:
     return 0
 
 
-def _gsm8k(args: argparse.Namespace) -> int:
-    split = _gsm8k_split()
+def _run(benchmark: _Benchmark, args: argparse.Namespace) -> int:
+    split = benchmark.test_split()
     try:
         indices, selection = select_problems(
-            count_problems(split), subset=args.subset, start=args.start, count=args.count
+            benchmark.count(split), subset=args.subset, start=args.start, count=args.count
         )
     except ValueError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
-    problems = load_problems(split, indices)
+    problems = benchmark.load(split, indices)
     with httpx.Client(timeout=REQUEST_TIMEOUT_S) as http:
         runtimes = [r for r in _runtimes(http, args) if not args.runtime or r.name in args.runtime]
         try:
@@ -168,6 +201,7 @@ def _gsm8k(args: argparse.Namespace) -> int:
                 model_file=_core_model_file(),
                 thinking_mode=ThinkingMode(args.thinking),
                 sampling=PROFILES[args.sampling],
+                benchmark=benchmark.name,
                 problems=problems,
                 selection=selection,
                 machine=_machine(args),

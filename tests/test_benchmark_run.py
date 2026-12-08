@@ -1,6 +1,6 @@
 import hashlib
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -9,8 +9,10 @@ from typing import Any
 import httpx
 import pytest
 
+from harness.benchmark import BenchmarkQuestion
 from harness.benchmark_run import RunInterrupted, run_benchmark
 from harness.gsm8k import Problem
+from harness.mmlu import Question
 from harness.model_file import ModelFile
 from harness.runtimes import LocalAI, Ollama, Runtime, ThinkingMode, has_reasoning
 from harness.sampling import GREEDY, VENDOR, SamplingProfile
@@ -55,6 +57,8 @@ class FakeRuntimes:
         self.kill_after: int | None = None
         self.truncated: set[tuple[str, int]] = set()
         self.reasoned: set[tuple[str, int]] = set()
+        self.replies: dict[int, str] = {}
+        """The text every Runtime answers question ``i`` with, instead of ``Answer: 2i``."""
         self.seconds = 0.0
         self.load_seconds = 9.0
         self.progress: list[str] = []
@@ -89,7 +93,7 @@ class FakeRuntimes:
         if (runtime, index) in self.truncated:
             return httpx.Response(200, json=chat_reply("<think>Step 1: first I", finish_reason="length"))
         answer = 2 * index + (1 if (runtime, index) in self.wrong else 0)
-        reply = chat_reply(f"Answer: {answer}")
+        reply = chat_reply(self.replies.get(index, f"Answer: {answer}"))
         if (runtime, index) in self.reasoned:
             reply["choices"][0]["message"]["reasoning"] = f"{index} plus {index} is {2 * index}."
         return httpx.Response(200, json=reply)
@@ -99,13 +103,14 @@ def run(
     fake: FakeRuntimes,
     tmp_path: Path,
     now: datetime = FIRST_START,
-    problems: list[Problem] = PROBLEMS,
+    problems: Sequence[BenchmarkQuestion] = PROBLEMS,
     sleeps: list[float] | None = None,
     thinking_mode: ThinkingMode = ThinkingMode.ON,
     sampling: SamplingProfile = VENDOR,
     only: str | None = None,
     selection: str = "range-0-4",
     model_file: ModelFile = MODEL_FILE,
+    benchmark: str = "gsm8k",
 ) -> Path:
     http = httpx.Client(transport=httpx.MockTransport(fake.handler))
     runtimes: list[Runtime] = [LocalAI(http, LOCALAI_URL), Ollama(http, OLLAMA_URL)]
@@ -115,6 +120,7 @@ def run(
         model_file=model_file,
         thinking_mode=thinking_mode,
         sampling=sampling,
+        benchmark=benchmark,
         problems=problems,
         selection=selection,
         machine=MACHINE,
@@ -464,6 +470,56 @@ def test_the_result_records_the_context_window_and_which_problems_were_asked(tmp
 
     assert result["context_window"] == 16384
     assert result["benchmark"] == {"name": "gsm8k", "questions": 5, "selection": "subset-5"}
+
+
+# Other Benchmarks
+
+MMLU_QUESTIONS = [
+    Question(
+        index=i,
+        subject=subject,
+        question=f"Question {i}: which option?",
+        choices=("one", "two", "three", "four"),
+        answer="B",
+    )
+    for i, subject in enumerate(["anatomy", "anatomy", "virology", "anatomy", "virology"])
+]
+
+
+def test_an_mmlu_run_reports_accuracy_per_subject_and_the_unparseable_answers(tmp_path: Path) -> None:
+    fake = FakeRuntimes()
+    fake.replies = {0: "Answer: B", 1: "Answer: (B)", 2: "Answer: C", 3: "Hmm, two or three?", 4: "B"}
+
+    path = run(fake, tmp_path, problems=MMLU_QUESTIONS, benchmark="mmlu", only="localai", selection="subset-5")
+    result = json.loads(path.read_text())
+
+    assert "-mmlu-qwen3.5-9b-" in path.name
+    assert result["benchmark"] == {"name": "mmlu", "questions": 5, "selection": "subset-5"}
+    [localai] = result["results"]
+    assert (localai["correct"], localai["accuracy"], localai["unparseable"]) == (3, 0.6, 1)
+    assert localai["unparseable_indices"] == [3]
+    assert localai["subjects"] == {
+        "anatomy": {"questions": 3, "correct": 2, "accuracy": 0.6667},
+        "virology": {"questions": 2, "correct": 1, "accuracy": 0.5},
+    }
+
+
+def test_the_same_questions_of_another_benchmark_are_a_separate_run(tmp_path: Path) -> None:
+    fake = FakeRuntimes()
+    run(fake, tmp_path, only="localai")
+    run(fake, tmp_path, only="localai", benchmark="other")
+
+    assert len(fake.asked) == 2 * len(PROBLEMS)
+
+
+def test_a_gsm8k_run_has_no_subjects_and_counts_answers_without_a_number(tmp_path: Path) -> None:
+    fake = FakeRuntimes()
+    fake.replies = {1: "I do not know."}
+
+    [localai] = json.loads(run(fake, tmp_path, only="localai").read_text())["results"]
+
+    assert "subjects" not in localai
+    assert (localai["correct"], localai["unparseable"]) == (4, 1)
 
 
 def test_accuracy_can_be_measured_on_a_single_runtime(tmp_path: Path) -> None:
