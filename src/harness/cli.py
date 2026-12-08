@@ -1,4 +1,4 @@
-"""Command line entry point: ``uv run harness doctor`` / ``skeleton`` / ``gsm8k`` / ``mmlu`` / ``reference`` / ``features`` / ``charts``."""
+"""Command line entry point: ``uv run harness doctor`` / ``skeleton`` / ``gsm8k`` / ``mmlu`` / ``reference`` / ``features`` / ``speed`` / ``charts``."""
 
 import argparse
 import sys
@@ -80,6 +80,20 @@ def main(argv: list[str] | None = None) -> int:
         help=f"Probe only this Runtime; repeat for several (default: {LocalAI.name} and {Ollama.name})",
     )
     _add_run_arguments(features)
+    speed = commands.add_parser(
+        "speed", help="Speed and resource measurements: load time, TTFT, tok/s at 1 / 4 / 8 concurrent requests"
+    )
+    speed.add_argument(
+        "--runtime",
+        action="append",
+        choices=[LocalAI.name, Ollama.name, Vllm.name],
+        help=f"Measure only this Runtime; repeat for several (default: {LocalAI.name} and {Ollama.name}). "
+        f"{Vllm.name} runs alone, with the other Runtimes stopped",
+    )
+    speed.add_argument("--levels", type=int, nargs="+", default=[1, 4, 8], help="Concurrency levels (default: 1 4 8)")
+    speed.add_argument("--samples", type=int, default=3, help="Rounds per concurrency level (default: 3)")
+    speed.add_argument("--max-tokens", type=int, default=512, help="Completion tokens per request (default: 512)")
+    _add_run_arguments(speed)
     charts = commands.add_parser("charts", help="Chart images for the deck from results/ only")
     charts.add_argument("--lang", choices=["hu", "en"], default="hu", help="Label language (default: hu)")
     charts.add_argument(
@@ -91,6 +105,8 @@ def main(argv: list[str] | None = None) -> int:
         return _doctor(args)
     if args.command == "charts":
         return _charts(args)
+    if args.command == "speed":
+        return _speed(args)
     if args.command == "reference":
         return _reference(args)
     if args.command == "features":
@@ -409,6 +425,48 @@ def _features(args: argparse.Namespace) -> int:
     doc = REPO_ROOT / "docs" / "feature-matrix.md"
     doc.write_text(markdown(document), encoding="utf-8")
     print(f"Result written to {path.relative_to(REPO_ROOT)}; {doc.relative_to(REPO_ROOT)} regenerated")
+    return 0
+
+
+def _speed(args: argparse.Namespace) -> int:
+    from harness.results import write_result
+    from harness.speed import measure, result_name
+
+    now = datetime.now(UTC)
+    machine = _machine(args)
+    with httpx.Client(timeout=REQUEST_TIMEOUT_S) as http:
+        runtimes = _runtimes(http, args)
+        try:
+            model_file = _model_file(CORE_MODEL, runtimes)
+        except ValueError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
+        try:
+            _wait_until_ready(runtimes, CORE_MODEL, args.wait)
+            document = measure(
+                runtimes,
+                CORE_MODEL.name,
+                model_file,
+                machine,
+                now,
+                levels=args.levels,
+                samples=args.samples,
+                max_tokens=args.max_tokens,
+                progress=_print_progress,
+            )
+        except (RuntimeUnavailable, RuntimeRequestFailed) as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 1
+        except KeyboardInterrupt:
+            print("Interrupted; nothing written. Run the command again.", file=sys.stderr)
+            return 130
+    path = write_result(REPO_ROOT / "results" / machine.machine_id / result_name(now, CORE_MODEL.name), document)
+    for entry in document["results"]:
+        print(
+            f"{entry['runtime']} x{entry['concurrency']}: {entry['tokens_per_second']} tok/s, "
+            f"TTFT {(entry['ttft_seconds'] or {}).get('median')} s, VRAM peak {entry['vram_peak_mib']} MiB"
+        )
+    print(f"Result written to {path.relative_to(REPO_ROOT)}")
     return 0
 
 

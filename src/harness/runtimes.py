@@ -4,7 +4,9 @@ Chat goes through ``/v1/chat/completions`` on both. Version and model
 unloading use each Runtime's own endpoints.
 """
 
+import json
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
 from enum import StrEnum
 from typing import Any
 
@@ -119,6 +121,33 @@ class Runtime(ABC):
             "reasoning_effort": reasoning_effort,
             **sampling.request_fields(),
         }
+
+    def stream_chat(
+        self, model: str, prompt: str, reasoning_effort: str, sampling: SamplingProfile, max_tokens: int
+    ) -> Iterator[dict[str, Any]]:
+        """One chat request streamed: yields each server-sent chunk as it arrives (``speed``)."""
+        request = self._chat_request(model, prompt, reasoning_effort, sampling)
+        request.update(max_tokens=max_tokens, stream=True, stream_options={"include_usage": True})
+        url = f"{self._base_url}/v1/chat/completions"
+        try:
+            with self._http.stream("POST", url, json=request) as response:
+                if response.is_error:
+                    response.read()
+                    raise RuntimeRequestFailed(
+                        f"{self.name} streaming chat failed with HTTP {response.status_code}: {response.text[:300]}",
+                        status_code=response.status_code,
+                    )
+                for line in response.iter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    data = line.removeprefix("data:").strip()
+                    if data == "[DONE]":
+                        return
+                    yield json.loads(data)
+        except httpx.TimeoutException as error:
+            raise RuntimeTimeout(f"{self.name} streaming chat timed out ({type(error).__name__}).") from error
+        except httpx.TransportError as error:
+            raise RuntimeUnavailable(f"{self.name} at {self._base_url} is not reachable ({error}).") from error
 
     def send(self, method: str, path: str, body: dict[str, Any] | None = None) -> httpx.Response:
         """One raw request, error statuses included, for the feature probes (``features``)."""
