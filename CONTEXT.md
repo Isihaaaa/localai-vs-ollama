@@ -7,7 +7,7 @@ Running generative AI on-premise with LocalAI and Ollama: comparing the two tool
 ### Running models
 
 **Runtime** (HU: futtatókörnyezet):
-Server software that loads Model files and serves them over an HTTP API. In this project: LocalAI and Ollama.
+Server software that loads Model files and serves them over an HTTP API. In this project: LocalAI and Ollama, compared on the same Model file. vLLM is a third Runtime for the outlook only (#30): it loads a different Model file of the same Model, so it is never part of a Runtime comparison with the other two.
 _Avoid_: backend, platform, engine
 
 **Inference engine** (HU: inferencia-motor):

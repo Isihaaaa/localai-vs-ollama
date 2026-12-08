@@ -119,6 +119,21 @@ uv run harness gsm8k --model gpt-oss-20b --subset 50 --runtime localai
 - **Sampling profile:** `vendor` is OpenAI's recommendation, `temperature 1.0, top_p 1.0` with `top_k` off and no penalties. `greedy` is the same at temperature 0. Pinned on both Runtimes like the Core model's.
 - The Model name goes into the run id and the result file name, so the two Models never resume or overwrite each other's runs.
 
+### A third Runtime: vLLM (outlook, not part of the comparison)
+
+> **vLLM uses a different Model file and Quantization.** It serves `RedHatAI/Qwen3.5-9B-quantized.w4a16` (W4A16, compressed-tensors, a community quantization, not an official Qwen release), not the GGUF Q4_K_M file LocalAI and Ollama load. Its **speed is comparable**, but its **accuracy is indicative only** and outside the controlled LocalAI-vs-Ollama comparison. The charts say so wherever vLLM appears.
+
+vLLM pre-allocates most of the VRAM, so it runs alone:
+
+```powershell
+docker compose stop localai ollama
+docker compose --profile vllm up -d vllm
+uv run harness gsm8k --subset 200 --runtime vllm
+docker compose stop vllm
+```
+
+The first start downloads the checkpoint (~11.5 GB, the vision encoder and MTP weights included; about 40 minutes without an `HF_TOKEN`) into the `hf-cache` volume. `--runtime vllm` cannot be combined with the other Runtimes. The result file records the repo, revision and Quantization under `model_file`, and the vLLM version under `runtime_versions`. The Thinking mode is switched with `chat_template_kwargs.enable_thinking`, because vLLM does not map `reasoning_effort` onto Qwen's switch; the Reasoned count shows whether it was honoured. Only the Core model is set up for vLLM.
+
 ### Charts for the deck
 
 ```powershell
