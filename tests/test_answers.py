@@ -2,7 +2,7 @@ from decimal import Decimal
 
 import pytest
 
-from harness.answers import extract_answer, is_correct
+from harness.answers import extract_answer, extract_letter, is_correct
 from harness.runtimes import has_reasoning
 
 
@@ -73,3 +73,27 @@ def test_scoring_and_the_reasoned_count_agree_on_what_an_unclosed_thinking_block
 
     assert extract_answer(content) is None
     assert has_reasoning(response)
+
+
+# gpt-oss's harmony format, should a Runtime pass it through unparsed
+
+
+def test_only_the_final_channel_of_a_harmony_response_is_scored() -> None:
+    response = (
+        "<|channel|>analysis<|message|>Maybe 12?\nAnswer: 12<|end|>"
+        "<|start|>assistant<|channel|>final<|message|>She makes 18 dollars.\nAnswer: 18<|return|>"
+    )
+    assert extract_answer(response) == Decimal(18)
+    assert extract_letter(response.replace("12", "A").replace("18", "C")) == "C"
+
+
+def test_a_harmony_response_cut_off_in_its_analysis_has_no_answer() -> None:
+    response = "<|channel|>analysis<|message|>It is 12, so the option is B. Let me double-check 13"
+    assert extract_answer(response) is None
+    assert extract_letter(response) is None
+
+
+def test_harmony_analysis_in_the_content_is_reasoning() -> None:
+    reply = {"choices": [{"message": {"content": "<|channel|>analysis<|message|>2 plus 2 is 4.<|end|>"
+                                                 "<|start|>assistant<|channel|>final<|message|>Answer: 4"}}]}
+    assert has_reasoning(reply)

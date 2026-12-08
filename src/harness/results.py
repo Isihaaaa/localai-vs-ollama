@@ -42,13 +42,23 @@ def score_response(response: dict[str, Any], question: BenchmarkQuestion) -> Sco
 
 
 def model_fields(
-    model: str, model_file: ModelFile, thinking_mode: ThinkingMode, sampling: SamplingProfile
+    model: str,
+    model_file: ModelFile,
+    thinking_mode: ThinkingMode,
+    sampling: SamplingProfile,
+    reasoning_effort: str,
 ) -> dict[str, Any]:
-    """The result-file fields naming what was run."""
+    """The result-file fields naming what was run.
+
+    ``reasoning_effort`` is what the Runtimes were sent for the Thinking mode;
+    it differs from the usual ``high`` / ``none`` for a Model such as gpt-oss,
+    whose Thinking mode off is its lowest effort, not no reasoning.
+    """
     return {
         "model": model,
         "model_file": model_file.to_dict(),
         "thinking_mode": thinking_mode.value,
+        "reasoning_effort": reasoning_effort,
         "sampling": {"profile": sampling.name, **sampling.request_fields()},
         "context_window": CONTEXT_WINDOW,
     }

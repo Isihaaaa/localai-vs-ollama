@@ -4,6 +4,10 @@
 #
 # First start downloads the Model file (~6 GB) into the shared `models` volume,
 # then both Runtimes load it from there. See README.md.
+#
+# gpt-oss-20b (#29, ~12 GB) is fetched and registered in Ollama only with its profile:
+#
+#   docker compose --profile gpt-oss-20b up -d
 
 name: localai-vs-ollama
 
@@ -21,6 +25,11 @@ x-core-model: &core-model
   MODEL_URL: ${MODEL_URL:-https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf}
   # Optional: pin the expected checksum; the download fails if it differs.
   MODEL_SHA256: ${MODEL_SHA256:-}
+
+x-gpt-oss-20b: &gpt-oss-20b
+  MODEL_FILE: gpt-oss-20b-MXFP4.gguf
+  MODEL_URL: ${GPT_OSS_20B_URL:-https://huggingface.co/ggml-org/gpt-oss-20b-GGUF/resolve/main/gpt-oss-20b-MXFP4.gguf}
+  MODEL_SHA256: ${GPT_OSS_20B_SHA256:-}
 
 services:
   # One-shot: downloads the Core model file once and records its sha256.
@@ -47,6 +56,8 @@ services:
     volumes:
       - models:/models
       - ./docker/localai/qwen3.5-9b.yaml:/models/qwen3.5-9b.yaml:ro
+      # Listed always; it loads once the gpt-oss-20b profile has fetched its Model file.
+      - ./docker/localai/gpt-oss-20b.yaml:/models/gpt-oss-20b.yaml:ro
       - localai-backends:/backends
     depends_on:
       model-fetch:
@@ -82,6 +93,33 @@ services:
       - ./docker/ollama/Modelfile:/config/Modelfile:ro
     depends_on:
       model-fetch:
+        condition: service_completed_successfully
+      ollama:
+        condition: service_healthy
+
+  # gpt-oss-20b (#29): the same two one-shot steps, only with --profile gpt-oss-20b.
+  model-fetch-gpt-oss-20b:
+    profiles: [gpt-oss-20b]
+    image: curlimages/curl:${CURL_VERSION:-8.17.0}
+    user: "0:0"
+    entrypoint: ["/bin/sh", "/scripts/fetch-model.sh"]
+    environment: *gpt-oss-20b
+    volumes:
+      - models:/models
+      - ./.state:/state
+      - ./docker/fetch-model.sh:/scripts/fetch-model.sh:ro
+
+  ollama-model-gpt-oss-20b:
+    profiles: [gpt-oss-20b]
+    image: ollama/ollama:${OLLAMA_VERSION:-0.40.16}
+    entrypoint: ["ollama", "create", "gpt-oss-20b", "-f", "/config/Modelfile"]
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    volumes:
+      - models:/models:ro
+      - ./docker/ollama/gpt-oss-20b.Modelfile:/config/Modelfile:ro
+    depends_on:
+      model-fetch-gpt-oss-20b:
         condition: service_completed_successfully
       ollama:
         condition: service_healthy

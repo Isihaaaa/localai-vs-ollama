@@ -1,5 +1,5 @@
 #!/bin/sh
-# Downloads the Core model file into the shared volume (once) and records its
+# Downloads a Model file into the shared volume (once) and records its
 # sha256 in ./.state so the harness can put it into result files.
 set -eu
 

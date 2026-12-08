@@ -6,9 +6,13 @@ from decimal import Decimal, InvalidOperation
 THINK_BLOCK = re.compile(r"<think>(.*?)(?:</think>|\Z)", re.DOTALL)
 """A thinking block, closed or cut off at the token limit; group 1 is its text.
 
-The one definition of what counts as thinking, for scoring here and for the
-Reasoned answer count in ``runtimes.has_reasoning``.
+With ``HARMONY_ANALYSIS`` the definition of thinking left in the answer text,
+for scoring here and for the Reasoned answer count in ``runtimes.has_reasoning``.
 """
+HARMONY_ANALYSIS = re.compile(r"<\|channel\|>analysis<\|message\|>(.*?)(?:<\|end\|>|\Z)", re.DOTALL)
+"""gpt-oss's reasoning in its harmony format, should a Runtime leave it in the content."""
+_HARMONY_FINAL = "<|channel|>final<|message|>"
+_HARMONY_TOKEN = re.compile(r"<\|[a-z]+\|>(?:assistant)?")
 _NUMBER = r"-?\$?\s*\d[\d,]*(?:\.\d+)?"
 _ANSWER_LINE = re.compile(rf"Answer:\**\s*({_NUMBER})", re.IGNORECASE)
 _ANY_NUMBER = re.compile(_NUMBER)
@@ -70,8 +74,17 @@ def extract_letter(response: str) -> str | None:
 
 def visible_text(response: str) -> str:
     """The response without its thinking: what the user would read as the answer."""
+    if _HARMONY_FINAL in response:
+        response = response.rsplit(_HARMONY_FINAL, 1)[1]
+    response = HARMONY_ANALYSIS.sub("", response)
     # A lone closing tag means the chat template opened the block in the prompt.
-    return THINK_BLOCK.sub("", response).rsplit("</think>", 1)[-1]
+    visible = THINK_BLOCK.sub("", response).rsplit("</think>", 1)[-1]
+    return _HARMONY_TOKEN.sub("", visible)
+
+
+def inline_reasoning(content: str) -> str:
+    """Reasoning left in the answer text: a ``<think>`` block or a harmony analysis channel."""
+    return "".join(m.group(1) for regex in (THINK_BLOCK, HARMONY_ANALYSIS) for m in regex.finditer(content))
 
 
 def is_correct(extracted: Decimal | None, reference: Decimal) -> bool:

@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from harness.benchmark import BenchmarkQuestion
-from harness.benchmark_run import RunInterrupted, run_benchmark
+from harness.benchmark_run import RunInterrupted, RuntimeComparison, run_benchmark
 from harness.gsm8k import Problem
 from harness.mmlu import Question
 from harness.model_file import ModelFile
@@ -111,16 +111,19 @@ def run(
     selection: str = "range-0-4",
     model_file: ModelFile = MODEL_FILE,
     benchmark: str = "gsm8k",
+    reasoning_effort: str | None = None,
+    model: str = MODEL,
 ) -> Path:
     http = httpx.Client(transport=httpx.MockTransport(fake.handler))
     runtimes: list[Runtime] = [LocalAI(http, LOCALAI_URL), Ollama(http, OLLAMA_URL)]
     return run_benchmark(
         runtimes=[r for r in runtimes if only in (None, r.name)],
-        model=MODEL,
+        model=model,
         model_file=model_file,
         thinking_mode=thinking_mode,
         sampling=sampling,
         benchmark=benchmark,
+        reasoning_effort=reasoning_effort,
         problems=problems,
         selection=selection,
         machine=MACHINE,
@@ -432,6 +435,47 @@ def test_thinking_on_is_asked_for_explicitly_not_left_to_the_model_default(tmp_p
 
     assert {runtime for runtime, _ in fake.chats} == {"localai", "ollama"}
     assert all(body["reasoning_effort"] == "high" for _, body in fake.chats)
+
+
+def test_a_model_that_cannot_switch_reasoning_off_is_sent_its_lowest_effort_and_it_is_recorded(
+    tmp_path: Path,
+) -> None:
+    fake = FakeRuntimes()
+
+    path = run(fake, tmp_path, thinking_mode=ThinkingMode.OFF, reasoning_effort="low", model="gpt-oss-20b")
+    result = json.loads(path.read_text())
+
+    assert all(body["reasoning_effort"] == "low" for _, body in fake.chats)
+    assert (result["thinking_mode"], result["reasoning_effort"]) == ("off", "low")
+    assert "-gpt-oss-20b-thinking-off-" in path.name
+
+
+def test_the_reasoning_effort_of_the_default_mapping_is_recorded_too(tmp_path: Path) -> None:
+    result = json.loads(run(FakeRuntimes(), tmp_path, thinking_mode=ThinkingMode.OFF).read_text())
+
+    assert result["reasoning_effort"] == "none"
+
+
+def test_a_different_reasoning_effort_for_the_same_thinking_mode_is_a_separate_run(tmp_path: Path) -> None:
+    fake = FakeRuntimes()
+    run(fake, tmp_path, thinking_mode=ThinkingMode.OFF, only="localai")
+    run(fake, tmp_path, thinking_mode=ThinkingMode.OFF, reasoning_effort="low", only="localai")
+
+    assert len(fake.asked) == 2 * len(PROBLEMS)
+
+
+def test_core_model_run_ids_stay_the_same_so_earlier_runs_still_resume() -> None:
+    with httpx.Client() as http:
+        runtimes: list[Runtime] = [LocalAI(http, LOCALAI_URL), Ollama(http, OLLAMA_URL)]
+
+        def run_id(mode: ThinkingMode) -> str:
+            return RuntimeComparison(
+                MODEL, MODEL_FILE, runtimes, mode, VENDOR, "gsm8k", PROBLEMS, mode.reasoning_effort
+            ).run_id()
+
+        # Pinned before --model and reasoning efforts per Model existed (#29).
+        assert run_id(ThinkingMode.ON) == "gsm8k-qwen3.5-9b-ab16f52a1716"
+        assert run_id(ThinkingMode.OFF) == "gsm8k-qwen3.5-9b-2feb43ee47a2"
 
 
 def test_the_two_thinking_modes_are_separate_runs_with_separate_result_files(tmp_path: Path) -> None:

@@ -48,7 +48,8 @@ from harness.sampling import SamplingProfile
 # 2: Thinking mode, Sampling profile, Context window, problem selection, reasoned
 # answers; truncated answers count as wrong.
 # 3: unparseable answers, and per-subject accuracy for Benchmarks with subjects (MMLU).
-RUN_SCHEMA_VERSION = 3
+# 4: the reasoning effort sent for the Thinking mode (#29).
+RUN_SCHEMA_VERSION = 4
 
 # Waits before each retry: a restarting container usually answers within two minutes.
 DEFAULT_BACKOFF_SECONDS = (10.0, 30.0, 90.0)
@@ -80,6 +81,7 @@ class RunConfiguration:
     sampling: SamplingProfile
     benchmark: str
     problems: Sequence[BenchmarkQuestion]
+    reasoning_effort: str
 
 
 @dataclass(frozen=True)
@@ -100,6 +102,10 @@ class RuntimeComparison:
     sampling: SamplingProfile
     benchmark: str
     problems: Sequence[BenchmarkQuestion]
+    reasoning_effort: str
+    """What the Runtimes are sent for the Thinking mode. Only a value other than the
+    usual ``ThinkingMode.reasoning_effort`` goes into ``run_id``, so run ids from
+    before it existed stay the same."""
 
     def configurations(self) -> list[RunConfiguration]:
         return [
@@ -111,6 +117,7 @@ class RuntimeComparison:
                 sampling=self.sampling,
                 problems=self.problems,
                 benchmark=self.benchmark,
+                reasoning_effort=self.reasoning_effort,
             )
             for runtime in self.runtimes
         ]
@@ -126,6 +133,8 @@ class RuntimeComparison:
             "max_tokens": MAX_TOKENS,
             "prompts": [(p.index, p.prompt()) for p in self.problems],
         }
+        if self.reasoning_effort != self.thinking_mode.reasoning_effort:
+            configuration["reasoning_effort"] = self.reasoning_effort
         digest = hashlib.sha256(json.dumps(configuration, sort_keys=True).encode()).hexdigest()[:12]
         return f"{self.benchmark}-{self.model}-{digest}"
 
@@ -241,6 +250,7 @@ def run_benchmark(
     benchmark: str,
     problems: Sequence[BenchmarkQuestion],
     selection: str,
+    reasoning_effort: str | None = None,
     machine: MachineDescription,
     results_dir: Path,
     raw_dir: Path,
@@ -258,14 +268,23 @@ def run_benchmark(
     Runtimes, Thinking mode, Sampling profile and the exact prompts), so rerunning the same
     command resumes it. Runtimes are queried one after the other and each
     unloads the model before the next starts. Returns the path of the result
-    file. ``selection`` names which problems were picked (``full-split``,
+    file. ``reasoning_effort`` overrides what the Thinking mode sends, for a
+    Model that cannot switch reasoning off (``models.Model.reasoning_effort``).
+    ``selection`` names which problems were picked (``full-split``,
     ``subset-500``, ``range-0-49``) for the result file.
 
     ``progress`` receives one human-readable line per question, retry and
     resumed Runtime, for a person watching a long run.
     """
     comparison = RuntimeComparison(
-        model, model_file, runtimes, thinking_mode, sampling, benchmark, problems
+        model,
+        model_file,
+        runtimes,
+        thinking_mode,
+        sampling,
+        benchmark,
+        problems,
+        reasoning_effort=reasoning_effort or thinking_mode.reasoning_effort,
     )
     run_dir = raw_dir / machine.machine_id / comparison.run_id()
     manifest = _Manifest.open(run_dir / "manifest.json", now)
@@ -321,7 +340,7 @@ def _ask(
     def timed_chat() -> tuple[dict[str, Any], float]:
         # Timed per attempt, so failed attempts and backoff waits do not count as generation time.
         started = clock()
-        response = runtime.chat(model, prompt, configuration.thinking_mode, configuration.sampling)
+        response = runtime.chat(model, prompt, configuration.reasoning_effort, configuration.sampling)
         return response, clock() - started
 
     try:
@@ -507,7 +526,11 @@ def _result(
         "run_id": run_dir.name,
         "started_at": manifest.started_at.isoformat(),
         **model_fields(
-            comparison.model, comparison.model_file, comparison.thinking_mode, comparison.sampling
+            comparison.model,
+            comparison.model_file,
+            comparison.thinking_mode,
+            comparison.sampling,
+            comparison.reasoning_effort,
         ),
         "benchmark": {"name": comparison.benchmark, "questions": len(indices), "selection": selection},
         "machine": machine_field(machine, manifest.runtime_versions),

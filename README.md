@@ -103,6 +103,22 @@ runs MMLU the same way as GSM8K: the same options (`--subset`, `--start`/`--coun
 - **Per-subject accuracy:** each Runtime's result has `subjects`, with questions, correct and accuracy for every subject asked, next to the overall accuracy. On a subset some subjects get only a few questions, so their accuracy is noisy; compare subjects on the full split.
 - **Our numbers are not the model card's.** Model cards usually report MMLU with log-likelihood scoring (lm-evaluation-harness) or with few-shot prompts; we score zero-shot and generatively, because the Reference model's API returns no token probabilities. Absolute accuracy can differ by several points: **compare the ranking of Models** against published results, not the values.
 
+### A second Model: gpt-oss-20b
+
+```powershell
+docker compose --profile gpt-oss-20b up -d
+```
+
+downloads gpt-oss-20b once (`gpt-oss-20b-MXFP4.gguf` from `ggml-org/gpt-oss-20b-GGUF`, about 12 GB, into the shared `models` volume) and registers it in Ollama. LocalAI loads it from `docker/localai/gpt-oss-20b.yaml`. Without the profile nothing about it is downloaded. Then `--model` picks it on `gsm8k` and `mmlu`; the default stays the Core model:
+
+```powershell
+uv run harness gsm8k --model gpt-oss-20b --subset 50 --runtime localai
+```
+
+- **Thinking mode:** gpt-oss cannot switch reasoning off. `--thinking on` sends `reasoning_effort: "high"`, `--thinking off` sends `"low"`, the least it can do. The result file records the effort actually sent as `reasoning_effort`, and the Reasoned count shows that it still reasons. See [ADR-0004](docs/adr/0004-gpt-oss-thinking-mode-off-is-low-effort.md).
+- **Sampling profile:** `vendor` is OpenAI's recommendation, `temperature 1.0, top_p 1.0` with `top_k` off and no penalties. `greedy` is the same at temperature 0. Pinned on both Runtimes like the Core model's.
+- The Model name goes into the run id and the result file name, so the two Models never resume or overwrite each other's runs.
+
 ### Unattended nights (Windows)
 
 Each night's measurements are a plain list of harness commands in `scripts/nights/night-<n>.ps1`. One command registers a one-shot Task Scheduler task that runs a night script:

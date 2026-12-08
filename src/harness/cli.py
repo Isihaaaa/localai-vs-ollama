@@ -24,12 +24,11 @@ from harness.runtimes import (
     RuntimeUnavailable,
     ThinkingMode,
 )
-from harness.sampling import PROFILES, VENDOR
+from harness.models import CORE_MODEL, MODELS, Model
+from harness.sampling import VENDOR
 from harness.selection import select_problems
 from harness.skeleton import run_skeleton
 
-CORE_MODEL = "qwen3.5-9b"
-CORE_MODEL_FILE = "Qwen3.5-9B-Q4_K_M.gguf"
 # Generous: a 9B model with Thinking mode on a laptop GPU, or CPU-only, can take minutes.
 REQUEST_TIMEOUT_S = 1800
 # The doctor only asks for versions and model lists.
@@ -85,16 +84,30 @@ def _add_benchmark_command(
         help=f"{benchmark.title} through both Runtimes; rerun the same command to resume an interrupted run",
     )
     command.add_argument(
+        "--model",
+        choices=list(MODELS),
+        default=CORE_MODEL.name,
+        help=f"The Model to ask (default: {CORE_MODEL.name}, the Core model)",
+    )
+    command.add_argument(
         "--thinking",
         choices=[mode.value for mode in ThinkingMode],
         default=ThinkingMode.ON.value,
-        help="Thinking mode: let the model reason before answering, or not (default: on)",
+        help="Thinking mode: let the model reason before answering, or not (default: on). "
+        + "".join(
+            f"{m.name} cannot switch reasoning off: off is its effort '{m.reasoning_effort(ThinkingMode.OFF)}'. "
+            for m in MODELS.values()
+            if m.reasoning_effort(ThinkingMode.OFF) != ThinkingMode.OFF.reasoning_effort
+        ),
     )
     command.add_argument(
         "--sampling",
-        choices=list(PROFILES),
+        choices=list(CORE_MODEL.profiles),
         default=VENDOR.name,
-        help="Sampling profile, pinned identically on every Runtime (default: vendor, Qwen's recommendation)",
+        help=(
+            "Sampling profile, pinned identically on every Runtime "
+            "(default: vendor, the model vendor's recommendation for the chosen Model)"
+        ),
     )
     command.add_argument(
         "--subset", type=int, help="A fixed, reproducible subset of this many questions (default: full split)"
@@ -130,8 +143,8 @@ def _runtimes(http: httpx.Client, args: argparse.Namespace) -> list[Runtime]:
     return [LocalAI(http, args.localai_url), Ollama(http, args.ollama_url)]
 
 
-def _core_model_file() -> ModelFile:
-    return ModelFile(name=CORE_MODEL_FILE, sha256=_recorded_sha256(CORE_MODEL_FILE))
+def _model_file(model: Model) -> ModelFile:
+    return ModelFile(name=model.model_file, sha256=_recorded_sha256(model.model_file))
 
 
 def _machine(args: argparse.Namespace) -> MachineDescription:
@@ -145,7 +158,7 @@ def _doctor(args: argparse.Namespace) -> int:
             host,
             describe_machine(host),
             _runtimes(http, args),
-            CORE_MODEL,
+            CORE_MODEL.name,
             disk_path=str(REPO_ROOT),
         )
     print(format_checklist(checks))
@@ -160,12 +173,12 @@ def _skeleton(args: argparse.Namespace) -> int:
     with httpx.Client(timeout=REQUEST_TIMEOUT_S) as http:
         runtimes = _runtimes(http, args)
         try:
-            _wait_until_ready(runtimes, args.wait)
+            _wait_until_ready(runtimes, CORE_MODEL, args.wait)
             problem = gsm8k.load_problem(BENCHMARKS["gsm8k"].test_split(), args.index)
             path = run_skeleton(
                 runtimes=runtimes,
-                model=CORE_MODEL,
-                model_file=_core_model_file(),
+                model=CORE_MODEL.name,
+                model_file=_model_file(CORE_MODEL),
                 problem=problem,
                 machine=_machine(args),
                 results_dir=REPO_ROOT / "results",
@@ -191,16 +204,19 @@ def _run(benchmark: _Benchmark, args: argparse.Namespace) -> int:
         print(f"error: {error}", file=sys.stderr)
         return 2
     problems = benchmark.load(split, indices)
+    model = MODELS[args.model]
+    thinking_mode = ThinkingMode(args.thinking)
     with httpx.Client(timeout=REQUEST_TIMEOUT_S) as http:
         runtimes = [r for r in _runtimes(http, args) if not args.runtime or r.name in args.runtime]
         try:
-            _wait_until_ready(runtimes, args.wait)
+            _wait_until_ready(runtimes, model, args.wait)
             path = run_benchmark(
                 runtimes=runtimes,
-                model=CORE_MODEL,
-                model_file=_core_model_file(),
-                thinking_mode=ThinkingMode(args.thinking),
-                sampling=PROFILES[args.sampling],
+                model=model.name,
+                model_file=_model_file(model),
+                thinking_mode=thinking_mode,
+                reasoning_effort=model.reasoning_effort(thinking_mode),
+                sampling=model.profiles[args.sampling],
                 benchmark=benchmark.name,
                 problems=problems,
                 selection=selection,
@@ -225,23 +241,35 @@ def _print_progress(line: str) -> None:
     print(f"{datetime.now():%H:%M:%S} {line}", file=sys.stderr, flush=True)
 
 
-def _wait_until_ready(runtimes: list[Runtime], timeout_s: int) -> None:
+def _wait_until_ready(runtimes: list[Runtime], model: Model, timeout_s: int) -> None:
     deadline = time.monotonic() + timeout_s
     for runtime in runtimes:
         while True:
             try:
-                if runtime.has_model(CORE_MODEL):
+                if runtime.has_model(model.name):
                     break
             except RuntimeUnavailable:
                 if time.monotonic() > deadline:
                     raise
             if time.monotonic() > deadline:
                 raise RuntimeUnavailable(
-                    f"{runtime.name} is up but does not list the model '{CORE_MODEL}'. "
-                    "Check `docker compose logs model-fetch ollama-model localai`."
+                    f"{runtime.name} is up but does not list the model '{model.name}'. "
+                    + _model_setup_hint(model)
                 )
-            print(f"Waiting for {runtime.name} to list '{CORE_MODEL}'...", file=sys.stderr)
+            print(f"Waiting for {runtime.name} to list '{model.name}'...", file=sys.stderr)
             time.sleep(5)
+    if _recorded_sha256(model.model_file) is None and model is not CORE_MODEL:
+        # LocalAI lists a Model from its config even before its Model file is downloaded.
+        raise RuntimeUnavailable(f"{model.model_file} has not been downloaded yet. " + _model_setup_hint(model))
+
+
+def _model_setup_hint(model: Model) -> str:
+    if model is CORE_MODEL:
+        return "Check `docker compose logs model-fetch ollama-model localai`."
+    return (
+        f"Run `docker compose --profile {model.name} up -d` to download and register it, then check "
+        f"`docker compose logs model-fetch-{model.name} ollama-model-{model.name}`."
+    )
 
 
 def _recorded_sha256(model_file: str) -> str | None:
