@@ -120,6 +120,10 @@ class Runtime(ABC):
             **sampling.request_fields(),
         }
 
+    def send(self, method: str, path: str, body: dict[str, Any] | None = None) -> httpx.Response:
+        """One raw request, error statuses included, for the feature probes (``features``)."""
+        return self._request(method, path, check=False, json=body)
+
     @abstractmethod
     def unload(self, model: str) -> None:
         """Free the model's memory so the next Runtime has the VRAM to itself."""
