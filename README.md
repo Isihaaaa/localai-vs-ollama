@@ -148,6 +148,14 @@ docker compose stop vllm
 
 The first start downloads the checkpoint (~11.5 GB, the vision encoder and MTP weights included; about 40 minutes without an `HF_TOKEN`) into the `hf-cache` volume. `--runtime vllm` cannot be combined with the other Runtimes. The result file records the repo, revision and Quantization under `model_file`, and the vLLM version under `runtime_versions`. The Thinking mode is switched with `chat_template_kwargs.enable_thinking`, because vLLM does not map `reasoning_effort` onto Qwen's switch; the Reasoned count shows whether it was honoured. Only the Core model is set up for vLLM.
 
+### Feature matrix
+
+```powershell
+uv run harness features
+```
+
+probes each Runtime with one small request per feature (OpenAI API, tool calling, JSON-schema output, Anthropic API, embeddings), records a `works` / `partial` / `not` verdict with its evidence in a `feature-matrix` result file, and regenerates [docs/feature-matrix.md](docs/feature-matrix.md) from it. Add `--runtime vllm` (alone, with vLLM running) to probe vLLM. Takes under a minute; Thinking mode is off.
+
 ### Charts for the deck
 
 ```powershell
