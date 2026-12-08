@@ -1,0 +1,150 @@
+{
+  "schema_version": 3,
+  "kind": "benchmark-run",
+  "run_id": "mmlu-qwen3.5-9b-56f9a695edd5",
+  "started_at": "2026-12-08T14:20:52.254252+00:00",
+  "model": "qwen3.5-9b",
+  "model_file": {
+    "name": "Qwen3.5-9B-Q4_K_M.gguf",
+    "sha256": null
+  },
+  "thinking_mode": "off",
+  "sampling": {
+    "profile": "vendor",
+    "temperature": 1.0,
+    "top_p": 0.95,
+    "presence_penalty": 1.5,
+    "top_k": 20,
+    "min_p": 0.0,
+    "repeat_penalty": 1.0,
+    "seed": 20261119
+  },
+  "context_window": 16384,
+  "benchmark": {
+    "name": "mmlu",
+    "questions": 20,
+    "selection": "subset-20"
+  },
+  "machine": {
+    "machine_id": "nvidia-geforce-rtx-3080-laptop-gpu-3908f7de",
+    "os": "Windows 11 (10.0.26300)",
+    "cpu": "AMD Ryzen 9 5900HX with Radeon Graphics",
+    "memory_gb": 63,
+    "gpus": [
+      {
+        "name": "NVIDIA GeForce RTX 3080 Laptop GPU",
+        "vram_mb": 16384,
+        "driver": "591.44"
+      }
+    ],
+    "script_version": "0.1.0",
+    "script_commit": "8890c96",
+    "platform": "windows-nvidia",
+    "runtime_path": "docker",
+    "model_memory_gb": 16.0,
+    "hardware_tier": "M",
+    "runtime_versions": {
+      "localai": "v4.12.1 (ec9274027eadd552d56f2c6c1fe86cd9216a991a)"
+    }
+  },
+  "results": [
+    {
+      "runtime": "localai",
+      "answered": 20,
+      "correct": 15,
+      "failed": 0,
+      "unparseable": 0,
+      "unparseable_indices": [],
+      "retries": 0,
+      "truncated": 0,
+      "reasoned": 0,
+      "accuracy": 0.75,
+      "failures": [],
+      "raw_responses_sha256": "c2255bec72c9d4cd75176e19da4134151606637eabac645baaca46893408ce2e",
+      "performance": {
+        "load_seconds": 5.779,
+        "generation_seconds": 345.393,
+        "prompt_tokens": 2741,
+        "completion_tokens": 14247,
+        "tokens_per_second": 41.25
+      },
+      "subjects": {
+        "abstract_algebra": {
+          "questions": 1,
+          "correct": 1,
+          "accuracy": 1.0
+        },
+        "astronomy": {
+          "questions": 1,
+          "correct": 1,
+          "accuracy": 1.0
+        },
+        "business_ethics": {
+          "questions": 1,
+          "correct": 1,
+          "accuracy": 1.0
+        },
+        "econometrics": {
+          "questions": 1,
+          "correct": 0,
+          "accuracy": 0.0
+        },
+        "elementary_mathematics": {
+          "questions": 1,
+          "correct": 1,
+          "accuracy": 1.0
+        },
+        "high_school_geography": {
+          "questions": 1,
+          "correct": 1,
+          "accuracy": 1.0
+        },
+        "high_school_macroeconomics": {
+          "questions": 2,
+          "correct": 2,
+          "accuracy": 1.0
+        },
+        "high_school_psychology": {
+          "questions": 2,
+          "correct": 2,
+          "accuracy": 1.0
+        },
+        "high_school_statistics": {
+          "questions": 1,
+          "correct": 1,
+          "accuracy": 1.0
+        },
+        "management": {
+          "questions": 1,
+          "correct": 0,
+          "accuracy": 0.0
+        },
+        "moral_disputes": {
+          "questions": 1,
+          "correct": 0,
+          "accuracy": 0.0
+        },
+        "moral_scenarios": {
+          "questions": 3,
+          "correct": 2,
+          "accuracy": 0.6667
+        },
+        "philosophy": {
+          "questions": 1,
+          "correct": 1,
+          "accuracy": 1.0
+        },
+        "professional_law": {
+          "questions": 2,
+          "correct": 1,
+          "accuracy": 0.5
+        },
+        "us_foreign_policy": {
+          "questions": 1,
+          "correct": 1,
+          "accuracy": 1.0
+        }
+      }
+    }
+  ]
+}
