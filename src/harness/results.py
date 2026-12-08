@@ -4,11 +4,10 @@ import hashlib
 import json
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from harness.answers import extract_answer, is_correct
+from harness.benchmark import BenchmarkQuestion
 from harness.machine import MachineDescription
 from harness.model_file import ModelFile
 from harness.runtimes import CONTEXT_WINDOW, ThinkingMode, message_content
@@ -35,15 +34,11 @@ class ScoredResponse:
         return hashlib.sha256(self.raw_bytes).hexdigest()
 
 
-def score_response(response: dict[str, Any], reference: Decimal) -> ScoredResponse:
+def score_response(response: dict[str, Any], question: BenchmarkQuestion) -> ScoredResponse:
     """Serialize a response for local storage and score its visible answer (ADR-0001)."""
     raw_bytes = json.dumps(response, indent=2, ensure_ascii=False).encode("utf-8")
-    extracted = extract_answer(message_content(response))
-    return ScoredResponse(
-        raw_bytes=raw_bytes,
-        extracted=None if extracted is None else str(extracted),
-        correct=is_correct(extracted, reference),
-    )
+    extracted, correct = question.score(message_content(response))
+    return ScoredResponse(raw_bytes=raw_bytes, extracted=extracted, correct=correct)
 
 
 def model_fields(

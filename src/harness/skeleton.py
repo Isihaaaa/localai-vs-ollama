@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from harness.gsm8k import Problem, build_prompt
+from harness.gsm8k import Problem
 from harness.machine import MachineDescription
 from harness.model_file import ModelFile
 from harness.results import (
@@ -53,7 +53,7 @@ def run_skeleton(
     seconds counter, injectable for tests.
     """
     started = stamp(now)
-    prompt = build_prompt(problem)
+    prompt = problem.prompt()
     versions: dict[str, str | None] = {}
     outcomes: list[dict[str, Any]] = []
 
@@ -67,7 +67,7 @@ def run_skeleton(
         generation_seconds = clock() - generation_started
         runtime.unload(model)
 
-        scored = score_response(response, problem.reference)
+        scored = score_response(response, problem)
         raw_path = raw_dir / machine.machine_id / f"{started}-gsm8k-{problem.index}-{runtime.name}.json"
         raw_path.parent.mkdir(parents=True, exist_ok=True)
         raw_path.write_bytes(scored.raw_bytes)
