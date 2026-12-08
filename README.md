@@ -119,6 +119,19 @@ uv run harness gsm8k --model gpt-oss-20b --subset 50 --runtime localai
 - **Sampling profile:** `vendor` is OpenAI's recommendation, `temperature 1.0, top_p 1.0` with `top_k` off and no penalties. `greedy` is the same at temperature 0. Pinned on both Runtimes like the Core model's.
 - The Model name goes into the run id and the result file name, so the two Models never resume or overwrite each other's runs.
 
+### Charts for the deck
+
+```powershell
+uv run harness charts
+```
+
+builds static images from `results/` only, with Hungarian labels, into `docs/charts/` (`--lang en` writes English ones to `docs/charts/en/`). The file names are fixed (`accuracy.png`, `thinking.png`, `truncated.png`, `speed.png`, `summary.png`), so re-running after new results updates the images a deck links to.
+
+- Each configuration (Model, Runtime or Reference model, Thinking mode, Benchmark) is shown once, from its largest problem selection, the newest run on a tie. Ranges and the `greedy` Sampling profile are left out.
+- A configuration with no data is left out, not drawn as zero; a chart with no data at all is skipped and its old image removed. Every chart names the selections and the dates of its data.
+- Reference results are read from `results/reference/`, speed measurements from `kind: speed-run` files (one entry per Runtime and concurrency level: `runtime`, `concurrency`, `tokens_per_second`).
+- `--machine-id` limits the local runs to one machine.
+
 ### Unattended nights (Windows)
 
 Each night's measurements are a plain list of harness commands in `scripts/nights/night-<n>.ps1`. One command registers a one-shot Task Scheduler task that runs a night script:

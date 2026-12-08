@@ -1,4 +1,4 @@
-"""Command line entry point: ``uv run harness doctor`` / ``skeleton`` / ``gsm8k`` / ``mmlu``."""
+"""Command line entry point: ``uv run harness doctor`` / ``skeleton`` / ``gsm8k`` / ``mmlu`` / ``charts``."""
 
 import argparse
 import sys
@@ -68,9 +68,17 @@ def main(argv: list[str] | None = None) -> int:
     _add_run_arguments(skeleton)
     for benchmark in BENCHMARKS.values():
         _add_benchmark_command(commands, benchmark)
+    charts = commands.add_parser("charts", help="Chart images for the deck from results/ only")
+    charts.add_argument("--lang", choices=["hu", "en"], default="hu", help="Label language (default: hu)")
+    charts.add_argument(
+        "--out", type=Path, help="Output folder (default: docs/charts, or docs/charts/en with --lang en)"
+    )
+    charts.add_argument("--machine-id", help="Chart only this machine's local runs (default: every machine)")
     args = parser.parse_args(argv)
     if args.command == "doctor":
         return _doctor(args)
+    if args.command == "charts":
+        return _charts(args)
     if args.command in BENCHMARKS:
         return _run(BENCHMARKS[args.command], args)
     return _skeleton(args)
@@ -167,6 +175,22 @@ def _doctor(args: argparse.Namespace) -> int:
         return 0
     print("Some prerequisites are missing; fix the failed checks above.", file=sys.stderr)
     return 1
+
+
+def _charts(args: argparse.Namespace) -> int:
+    from harness.chart_data import load_results
+    from harness.charts import LANGUAGES, build_charts
+
+    out_dir = args.out or (REPO_ROOT / "docs" / "charts" / ("" if args.lang == "hu" else args.lang))
+    results = load_results(REPO_ROOT / "results", machine_id=args.machine_id)
+    written = build_charts(results, out_dir, LANGUAGES[args.lang])
+    for name, path in written.items():
+        print(f"{name}: {_shown(path) if path else 'skipped, no data yet'}")
+    return 0
+
+
+def _shown(path: Path) -> Path:
+    return path.relative_to(REPO_ROOT) if path.is_relative_to(REPO_ROOT) else path
 
 
 def _skeleton(args: argparse.Namespace) -> int:
