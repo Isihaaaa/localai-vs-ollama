@@ -1,6 +1,6 @@
 # Project plan
 
-Decisions from the planning session on 2026-11-16. On 2026-12-09 the Agent trial (Claude Code driving local Models on a sample app) was dropped from scope; ADR-0002 records it. The same day the native Ollama run (WSL2 overhead) and the CPU-only Hardware profile were dropped too. Terms follow [`CONTEXT.md`](../CONTEXT.md); architectural decisions are in [`docs/adr/`](adr/).
+Decisions from the planning session on 2026-11-16. On 2026-12-09 the Agent trial (Claude Code driving local Models on a sample app) was dropped from scope; ADR-0002 records it. The same day the native Ollama run (WSL2 overhead), the CPU-only Hardware profile and the VRAM + RAM offload Hardware profile (Qwen3.6-35B-A3B) were dropped too. Terms follow [`CONTEXT.md`](../CONTEXT.md); architectural decisions are in [`docs/adr/`](adr/).
 
 ## Goal
 
@@ -9,7 +9,7 @@ Build an on-premise generative AI environment with **LocalAI** and **Ollama**, c
 ## Environment
 
 - **Development machine (tier M):** RTX 3080 Laptop GPU (16 GB VRAM), 64 GB RAM, Windows + Docker Desktop/WSL2.
-- **Hardware profiles:** fully in VRAM, VRAM + RAM offload.
+- **Hardware profile:** fully in VRAM.
 - **Runtimes:** LocalAI and Ollama in Docker, from one shared `docker-compose.yml`.
 - **Offline proof:** containers run on an internal Docker network (`internal: true`) with pre-downloaded Model files, plus a recorded demo with Wi-Fi switched off.
 - **Chat demo:** Open WebUI, connected to both Runtimes. Claude is deliberately not connected, so the "no external AI API" claim stays clean.
@@ -35,7 +35,6 @@ Build an on-premise generative AI environment with **LocalAI** and **Ollama**, c
 | VRAM | Gemma 4 12B | Q4_K_M |
 | VRAM | Qwen2.5-Coder 14B (coding specialist) | Q4_K_M |
 | VRAM | gpt-oss-20b | MXFP4 (native) |
-| VRAM + RAM offload | Qwen3.6-35B-A3B (MoE) | Q4_K_M |
 
 - **Reference models:** Claude Sonnet 5.5 (primary) and Claude Haiku 5.5 on everything. Claude Opus 5.5 only on GSM8K and HumanEval, as a ceiling.
 - **Thinking mode:** every Model runs both with and without thinking.
