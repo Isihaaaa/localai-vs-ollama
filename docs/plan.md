@@ -1,6 +1,6 @@
 # Project plan
 
-Decisions from the planning session on 2026-11-16. On 2026-12-09 the Agent trial (Claude Code driving local Models on a sample app) was dropped from scope; ADR-0002 records it. Terms follow [`CONTEXT.md`](../CONTEXT.md); architectural decisions are in [`docs/adr/`](adr/).
+Decisions from the planning session on 2026-11-16. On 2026-12-09 the Agent trial (Claude Code driving local Models on a sample app) was dropped from scope; ADR-0002 records it. The same day the native Ollama run (WSL2 overhead) and the CPU-only Hardware profile were dropped too. Terms follow [`CONTEXT.md`](../CONTEXT.md); architectural decisions are in [`docs/adr/`](adr/).
 
 ## Goal
 
@@ -9,8 +9,8 @@ Build an on-premise generative AI environment with **LocalAI** and **Ollama**, c
 ## Environment
 
 - **Development machine (tier M):** RTX 3080 Laptop GPU (16 GB VRAM), 64 GB RAM, Windows + Docker Desktop/WSL2.
-- **Hardware profiles:** fully in VRAM, VRAM + RAM offload, CPU-only (CPU-only on subsets only).
-- **Runtimes:** LocalAI and Ollama in Docker, from one shared `docker-compose.yml`. Ollama is also measured once natively, to quantify the cost of the WSL2 layer.
+- **Hardware profiles:** fully in VRAM, VRAM + RAM offload.
+- **Runtimes:** LocalAI and Ollama in Docker, from one shared `docker-compose.yml`.
 - **Offline proof:** containers run on an internal Docker network (`internal: true`) with pre-downloaded Model files, plus a recorded demo with Wi-Fi switched off.
 - **Chat demo:** Open WebUI, connected to both Runtimes. Claude is deliberately not connected, so the "no external AI API" claim stays clean.
 
@@ -57,7 +57,7 @@ How it runs:
 - An in-house Python harness talks to every Runtime through the OpenAI-compatible API and to Claude through the Anthropic SDK.
 - Scoring is generative (ADR-0001).
 - Runs are resumable, retry on transient errors and keep raw responses.
-- Accuracy is measured once per Model on one Runtime. A ~500-question verification run on the other Runtime confirms the results match. CPU-only runs use the same ~500-question subset.
+- Accuracy is measured once per Model on one Runtime. A ~500-question verification run on the other Runtime confirms the results match.
 
 ## Runtime comparison
 
