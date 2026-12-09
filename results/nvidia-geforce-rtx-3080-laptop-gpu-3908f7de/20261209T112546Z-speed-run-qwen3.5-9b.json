@@ -1,0 +1,270 @@
+{
+  "schema_version": 1,
+  "kind": "speed-run",
+  "started_at": "2026-12-09T11:25:46.633731+00:00",
+  "model": "qwen3.5-9b",
+  "model_file": {
+    "name": "Qwen3.5-9B-Q4_K_M.gguf",
+    "sha256": "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8"
+  },
+  "thinking_mode": "off",
+  "sampling": {
+    "profile": "greedy",
+    "temperature": 0.0,
+    "top_p": 1.0,
+    "presence_penalty": 0.0,
+    "top_k": 20,
+    "min_p": 0.0,
+    "repeat_penalty": 1.0,
+    "seed": 20261119
+  },
+  "context_window": 16384,
+  "max_tokens": 512,
+  "prompt": "Explain in plain prose, in about 400 words, how a household refrigerator keeps food cold: the refrigerant cycle, the compressor, the condenser and evaporator coils, and the thermostat.",
+  "samples_per_level": 3,
+  "machine": {
+    "machine_id": "nvidia-geforce-rtx-3080-laptop-gpu-3908f7de",
+    "os": "Windows 11 (10.0.26300)",
+    "cpu": "AMD Ryzen 9 5900HX with Radeon Graphics",
+    "memory_gb": 63,
+    "gpus": [
+      {
+        "name": "NVIDIA GeForce RTX 3080 Laptop GPU",
+        "vram_mb": 16384,
+        "driver": "591.44"
+      }
+    ],
+    "script_version": "0.1.0",
+    "script_commit": "bcb06ff",
+    "platform": "windows-nvidia",
+    "runtime_path": "docker",
+    "model_memory_gb": 16.0,
+    "hardware_tier": "M",
+    "runtime_versions": {
+      "localai": "v4.12.1 (ec9274027eadd552d56f2c6c1fe86cd9216a991a)",
+      "ollama": "0.40.16"
+    }
+  },
+  "load_seconds": {
+    "localai": {
+      "median": 6.82,
+      "min": 6.769,
+      "max": 8.986,
+      "samples": [
+        8.986,
+        6.769,
+        6.82
+      ]
+    },
+    "ollama": {
+      "median": 4.439,
+      "min": 4.353,
+      "max": 7.761,
+      "samples": [
+        7.761,
+        4.353,
+        4.439
+      ]
+    }
+  },
+  "results": [
+    {
+      "runtime": "localai",
+      "concurrency": 1,
+      "tokens_per_second": 59.8,
+      "tokens_per_second_spread": {
+        "median": 59.799,
+        "min": 59.429,
+        "max": 60.602
+      },
+      "tokens_per_second_samples": [
+        60.6,
+        59.8,
+        59.43
+      ],
+      "per_request_tokens_per_second": {
+        "median": 62.036,
+        "min": 61.988,
+        "max": 62.981
+      },
+      "ttft_seconds": {
+        "median": 0.31,
+        "min": 0.301,
+        "max": 0.32
+      },
+      "completion_tokens_per_request": {
+        "median": 499,
+        "min": 454,
+        "max": 512
+      },
+      "rounds": 3,
+      "vram_peak_mib": 5891,
+      "ram_mib": 6735
+    },
+    {
+      "runtime": "localai",
+      "concurrency": 4,
+      "tokens_per_second": 128.13,
+      "tokens_per_second_spread": {
+        "median": 128.132,
+        "min": 96.576,
+        "max": 128.755
+      },
+      "tokens_per_second_samples": [
+        128.76,
+        96.58,
+        128.13
+      ],
+      "per_request_tokens_per_second": {
+        "median": 35.565,
+        "min": 32.769,
+        "max": 36.98
+      },
+      "ttft_seconds": {
+        "median": 1.692,
+        "min": 0.722,
+        "max": 5.493
+      },
+      "completion_tokens_per_request": {
+        "median": 451.0,
+        "min": 429,
+        "max": 486
+      },
+      "rounds": 3,
+      "vram_peak_mib": 5916,
+      "ram_mib": 7850
+    },
+    {
+      "runtime": "localai",
+      "concurrency": 8,
+      "tokens_per_second": 108.57,
+      "tokens_per_second_spread": {
+        "median": 108.567,
+        "min": 96.812,
+        "max": 118.554
+      },
+      "tokens_per_second_samples": [
+        118.55,
+        96.81,
+        108.57
+      ],
+      "per_request_tokens_per_second": {
+        "median": 30.635,
+        "min": 25.575,
+        "max": 37.891
+      },
+      "ttft_seconds": {
+        "median": 8.638,
+        "min": 1.898,
+        "max": 20.638
+      },
+      "completion_tokens_per_request": {
+        "median": 446.0,
+        "min": 421,
+        "max": 510
+      },
+      "rounds": 3,
+      "vram_peak_mib": 6474,
+      "ram_mib": 10383
+    },
+    {
+      "runtime": "ollama",
+      "concurrency": 1,
+      "tokens_per_second": 57.68,
+      "tokens_per_second_spread": {
+        "median": 57.678,
+        "min": 56.437,
+        "max": 58.526
+      },
+      "tokens_per_second_samples": [
+        57.68,
+        58.53,
+        56.44
+      ],
+      "per_request_tokens_per_second": {
+        "median": 59.331,
+        "min": 57.505,
+        "max": 59.9
+      },
+      "ttft_seconds": {
+        "median": 0.172,
+        "min": 0.153,
+        "max": 0.217
+      },
+      "completion_tokens_per_request": {
+        "median": 451,
+        "min": 440,
+        "max": 466
+      },
+      "rounds": 3,
+      "vram_peak_mib": 6418,
+      "ram_mib": 7191
+    },
+    {
+      "runtime": "ollama",
+      "concurrency": 4,
+      "tokens_per_second": 52.37,
+      "tokens_per_second_spread": {
+        "median": 52.369,
+        "min": 49.88,
+        "max": 53.551
+      },
+      "tokens_per_second_samples": [
+        53.55,
+        52.37,
+        49.88
+      ],
+      "per_request_tokens_per_second": {
+        "median": 53.035,
+        "min": 47.294,
+        "max": 56.771
+      },
+      "ttft_seconds": {
+        "median": 13.083,
+        "min": 0.109,
+        "max": 28.075
+      },
+      "completion_tokens_per_request": {
+        "median": 464.0,
+        "min": 416,
+        "max": 466
+      },
+      "rounds": 3,
+      "vram_peak_mib": 6476,
+      "ram_mib": 7892
+    },
+    {
+      "runtime": "ollama",
+      "concurrency": 8,
+      "tokens_per_second": 51.14,
+      "tokens_per_second_spread": {
+        "median": 51.139,
+        "min": 49.125,
+        "max": 52.688
+      },
+      "tokens_per_second_samples": [
+        51.14,
+        52.69,
+        49.13
+      ],
+      "per_request_tokens_per_second": {
+        "median": 52.059,
+        "min": 45.482,
+        "max": 57.196
+      },
+      "ttft_seconds": {
+        "median": 30.861,
+        "min": 0.122,
+        "max": 64.854
+      },
+      "completion_tokens_per_request": {
+        "median": 454.0,
+        "min": 423,
+        "max": 473
+      },
+      "rounds": 3,
+      "vram_peak_mib": 6371,
+      "ram_mib": 9177
+    }
+  ]
+}
