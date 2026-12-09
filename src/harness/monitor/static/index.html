@@ -47,7 +47,7 @@ td, th { padding: 4px 6px; border-bottom: 1px solid var(--line); text-align: lef
 th { font-weight: 600; color: var(--mute); }
 td.r, th.r { text-align: right; white-space: nowrap; }
 .log { font-size: 13px; max-height: 320px; overflow: auto; }
-.log div { display: grid; grid-template-columns: 62px 1fr; gap: 8px; padding: 3px 0; border-bottom: 1px solid var(--line); }
+.log div { display: grid; grid-template-columns: max-content 1fr; gap: 8px; padding: 3px 0; border-bottom: 1px solid var(--line); }
 .log time { color: var(--mute); } .log .w span { color: var(--warn); }
 .phases { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
 .phases span { flex: 1; font-size: 12px; text-align: center; padding: 3px 6px; border-radius: 6px; background: var(--sea); white-space: nowrap; }
@@ -118,7 +118,8 @@ function duration(seconds) {
 }
 const fmt = (v, digits = 1) => v == null ? "–" : Number(v).toFixed(digits);
 const pct = (x) => x == null ? "–" : (100 * x).toFixed(1) + " %";
-const clock = (epoch) => new Date(epoch * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+const clockSeconds = (epoch) => new Date(epoch * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"});
+const clock = (epoch) => new Date(epoch * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", hourCycle: "h23"});
 function clockDay(epoch) {
   const d = new Date(epoch * 1000), today = new Date();
   const days = Math.round((new Date(d.toDateString()) - new Date(today.toDateString())) / 86400000);
@@ -341,7 +342,7 @@ function machineCard(d) {
       ["Last heartbeat", d.machine.last_heartbeat ? new Date(d.machine.last_heartbeat).toLocaleTimeString() : "–"]])}
     <div id="machine-charts"></div>
     <h2 class="sub">Event log</h2><div class="log">${d.log.map((e) => `<div class="${e.warn ? "w" : ""}"><time>${
-      e.t ? new Date(e.t).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"}) : ""}</time><span>${esc(e.text)}</span></div>`).join("")}</div></section>`;
+      e.t ? new Date(e.t).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"}) : ""}</time><span>${esc(e.text)}</span></div>`).join("")}</div></section>`;
 }
 
 function chart(target, title, data, series, height = 90) {
@@ -351,7 +352,7 @@ function chart(target, title, data, series, height = 90) {
   const axis = {stroke: css("--mute"), grid: {stroke: css("--line"), width: 1}, ticks: {show: false}, size: 34, font: "11px system-ui"};
   charts.push(new uPlot({
     width: Math.max(200, target.clientWidth), height, legend: {show: false},
-    scales: {x: {time: true}}, axes: [{...axis, size: 24}, axis], cursor: {points: {size: 6}},
+    scales: {x: {time: true}}, axes: [{...axis, size: 24, values: (u, splits) => splits.map(u.scales.x.max - u.scales.x.min < 900 ? clockSeconds : clock)}, axis], cursor: {points: {size: 6}},
     series: [{}, ...series],
   }, data, box));
 }

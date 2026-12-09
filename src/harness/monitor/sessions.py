@@ -32,6 +32,7 @@ INTERRUPTED = "interrupted"
 FINISHED = "completed"
 
 EVENT_LOG_LENGTH = 200
+LOG_HIDDEN = frozenset({"item_started", "item_phase"})
 MAX_CHART_POINTS = 1500
 MACHINE_FIELDS = ("gpu_percent", "vram_used_mb", "temperature_c", "power_w", "ram_used_mb")
 STOP_REASONS = {
@@ -423,12 +424,17 @@ class _View:
             "machine": self._machine(),
             "cost": self._cost(),
             "events": self.session.events[-EVENT_LOG_LENGTH:],
-            "log": [
-                {"t": e.get("t"), "text": text, "warn": warn}
-                for e in reversed(self.session.events[-EVENT_LOG_LENGTH:])
-                for text, warn in [describe_event(e)]
-            ],
+            "log": self._log(),
         }
+
+    def _log(self) -> list[dict[str, Any]]:
+        """The event log, newest first. Item starts and phases are left out: the running item shows them."""
+        shown = [e for e in self.session.events if e.get("type") not in LOG_HIDDEN][-EVENT_LOG_LENGTH:]
+        return [
+            {"t": e.get("t"), "text": text, "warn": warn}
+            for e in reversed(shown)
+            for text, warn in [describe_event(e)]
+        ]
 
     def _configuration(self, c: _Configuration) -> dict[str, Any]:
         band = self.bands[c.id]

@@ -105,5 +105,5 @@ def describe_band(band: Band, now: datetime) -> str:
         finish = f"done {_day(early, now)} between {early:%H:%M} and {late:%H:%M}"
     else:
         finish = f"done between {_day(early, now)} {early:%H:%M} and {_day(late, now)} {late:%H:%M}"
-    suffix = " (assumed: nothing measured yet)" if band.assumed else ""
+    suffix = " (partly assumed: some of it has nothing measured yet)" if band.assumed else ""
     return f"{duration}, {finish}{suffix}"

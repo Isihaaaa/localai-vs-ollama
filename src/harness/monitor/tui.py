@@ -1,50 +1,70 @@
 """``harness watch --tui``: the Run monitor's compact terminal view.
 
-The same snapshots as the web view (``SessionStore``), shown compactly: progress bars with the
-remaining-time band, the running item and its elapsed time, the key settings on one line, live
-results as numbers, machine state as numbers with sparklines, and the last few events. Full charts
-and the complete settings list are in the web view only.
+The same snapshots as the web view (``SessionStore``), laid out as panels (layout B of the #27
+prototype): a header with the session, the running item and its state, then the Run plan, the
+running item and the machine side by side, and the event log below. Progress bars carry the
+remaining-time band, the key settings fit on one line, live results and machine state are numbers
+with sparklines. Full charts and the complete settings list are in the web view only.
 """
 
+from datetime import datetime
 from typing import Any, ClassVar
 
+from rich.markup import escape
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
-from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.containers import Grid
 from textual.screen import Screen
-from textual.widgets import DataTable, Footer, Header, ProgressBar, Sparkline, Static
+from textual.widgets import DataTable, Footer, Header, Static
 
 from harness.monitor.eta import format_duration
-from harness.monitor.sessions import SessionStore
+from harness.monitor.sessions import STOP_REASONS, SessionStore
 
 REFRESH_SECONDS = 1.0
-EVENTS_SHOWN = 8
-STATE_STYLES = {"running": "bold cyan", "completed": "bold green", "interrupted": "bold yellow"}
-STOP_REASONS = {
-    "interrupted": "stopped with Ctrl+C",
-    "runtime_lost": "stopped after losing the Runtime",
-    "crashed": "stopped by an error",
-}
-SPARKLINES = (
-    ("gpu_percent", "GPU", "{:.0f} %"),
-    ("vram_used_mb", "VRAM", "{:.0f} MB"),
-    ("temperature_c", "Temp", "{:.0f} °C"),
-    ("power_w", "Power", "{:.0f} W"),
-    ("ram_used_mb", "RAM", "{:.0f} MB"),
-)
+EVENTS_SHOWN = 6
+SPARK_WIDTH = 26
+STATE_STYLES = {"running": "bold cyan", "completed": "bold grey62", "interrupted": "bold yellow"}
+STATE_LABELS = {"running": "Running", "completed": "Completed", "interrupted": "Interrupted"}
+_SPARKS = "▁▂▃▄▅▆▇█"
+_PARTS = " ▏▎▍▌▋▊▉"
 
 
 def state_text(state: str) -> Text:
-    return Text(state, style=STATE_STYLES.get(state, ""))
+    return Text(STATE_LABELS.get(state, state), style=STATE_STYLES.get(state, ""))
+
+
+def stop_reason(summary: dict[str, Any]) -> str:
+    reason = summary.get("stop_reason")
+    if not reason:
+        return "no heartbeat: the harness process is gone"
+    detail = f": {summary['stop_detail']}" if summary.get("stop_detail") else ""
+    return f"{STOP_REASONS.get(reason, reason)}{detail}"
 
 
 def stop_line(summary: dict[str, Any]) -> str:
     if summary["state"] != "interrupted":
         return ""
-    reason = STOP_REASONS.get(summary.get("stop_reason") or "", "no heartbeat: the harness process is gone")
-    detail = f": {summary['stop_detail']}" if summary.get("stop_detail") and summary.get("stop_reason") else ""
-    return f"{reason}{detail}\nResume with: {summary.get('resume_command')}"
+    return f"{stop_reason(summary)}\nResume with: {summary.get('resume_command')}"
+
+
+def bar(fraction: float, width: int, colour: str = "magenta") -> str:
+    """A progress bar of block characters, in eighths."""
+    fraction = min(1.0, max(0.0, fraction))
+    full = fraction * width
+    whole = int(full)
+    part = _PARTS[int((full - whole) * 8)].strip() if whole < width else ""
+    rest = width - whole - (1 if part else 0)
+    return f"[{colour}]{'█' * whole}{part}[/][grey30]{'░' * rest}[/]"
+
+
+def spark(values: list[Any], width: int = SPARK_WIDTH) -> str:
+    shown = [v for v in values if v is not None][-width:]
+    if not shown:
+        return ""
+    low, high = min(shown), max(shown)
+    span = (high - low) or 1
+    return "".join(_SPARKS[int((v - low) / span * 7)] for v in shown)
 
 
 def settings_line(settings: dict[str, Any]) -> str:
@@ -92,9 +112,174 @@ def running_line(running: dict[str, Any] | None) -> str:
     )
 
 
-def event_line(event: dict[str, Any]) -> str:
-    rest = " ".join(f"{k}={v}" for k, v in event.items() if k not in ("t", "type", "metrics"))
-    return f"{event['t'][11:19]} {event['type']} {rest}"
+def focus_configuration(d: dict[str, Any]) -> dict[str, Any] | None:
+    """The Run configuration the views centre on: the running one, else the next or the last."""
+    configurations = d["configurations"]
+    running = d.get("running") or {}
+    return (
+        next((c for c in configurations if c["id"] == running.get("configuration")), None)
+        or next((c for c in configurations if c["status"] in ("running", "started")), None)
+        or next((c for c in configurations if c["status"] != "done"), None)
+        or (configurations[-1] if configurations else None)
+    )
+
+
+def _clock(epoch: float, now: datetime) -> str:
+    moment = datetime.fromtimestamp(epoch, now.tzinfo)
+    days = (moment.date() - now.date()).days
+    return ("tomorrow " if days == 1 else moment.strftime("%a ") if days > 1 else "") + moment.strftime("%H:%M")
+
+
+def eta_lines(d: dict[str, Any], now: datetime) -> list[str]:
+    eta = d.get("eta")
+    if not eta:
+        return ["[b]Done[/]" if d["state"] == "completed" else "Remaining: –"]
+    middle = (eta["low_seconds"] + eta["high_seconds"]) / 2
+    assumed = " [yellow](partly assumed)[/]" if eta["assumed"] else ""
+    return [
+        f"remaining ≈ [b]{format_duration(middle)}[/]",
+        f"done {_clock(eta['finish_low'], now)} – {_clock(eta['finish_high'], now)}{assumed}",
+    ]
+
+
+def header_markup(d: dict[str, Any]) -> str:
+    focus = focus_configuration(d)
+    running = d.get("running")
+    item = (
+        f" › [b]{escape(focus['id'])}[/] › item {escape(str(running['item']))} ({running['position']}/{running['total']})"
+        if focus and running
+        else ""
+    )
+    style = STATE_STYLES.get(d["state"], "")
+    state = STATE_LABELS.get(d["state"], d["state"])
+    if d["state"] == "interrupted":
+        state += f" · {stop_reason(d)}"
+    line = f"[grey62]session[/] [b]{escape(d['title'])}[/]{item}   [{style}]● {escape(state)}[/]"
+    if d["state"] == "interrupted":
+        line = (
+            f"[black on yellow] Interrupted [/]  resume: [b]{escape(str(d.get('resume_command')))}[/]"
+            "  [grey62](the run id stays the same)[/]\n" + line
+        )
+    return line
+
+
+def plan_markup(d: dict[str, Any]) -> str:
+    total = d["progress"]["total"] or 1
+    lines = [f"[b]Overall[/] {bar(d['progress']['done'] / total, 12, 'cyan')} {d['progress']['done']}/{d['progress']['total']}"]
+    for c in d["configurations"]:
+        status = c["status"]
+        mark = {"running": "[magenta]▶[/]", "done": "[cyan]✓[/]"}.get(status, "[grey50]·[/]")
+        colour = "magenta" if status == "running" else "cyan"
+        runtime = f"{c['settings'].get('runtime') or ''} {c['settings'].get('runtime_version') or ''}".strip()
+        lines.append(f"{mark} {escape(c['id'])}")
+        lines.append(f"  [grey62]{escape(runtime)}[/] {bar(c['done'] / (c['total'] or 1), 8, colour)} {c['done']}/{c['total']}")
+        if status == "done":
+            results = c["results"]
+            if results.get("accuracy") is not None:
+                lines.append(f"  [grey62]accuracy {100 * results['accuracy']:.1f} %[/]")
+        elif c["done"] < c["total"]:
+            remaining = c["remaining"]
+            tag = " [yellow]assumed[/]" if remaining["assumed"] else f" [grey50]({c['item_band']['source']})[/]"
+            lines.append(
+                f"  [grey62]≈ {format_duration(remaining['low'])}–{format_duration(remaining['high'])} left[/]{tag}"
+            )
+    runtimes = d["progress"]["per_runtime"]
+    if len(runtimes) != len(d["configurations"]):
+        lines.append("")
+        lines += [
+            f"[b]{escape(name)}[/] {bar(p['done'] / (p['total'] or 1), 8, 'cyan')} {p['done']}/{p['total']}"
+            for name, p in runtimes.items()
+        ]
+    return "\n".join(lines)
+
+
+def phases_markup(running: dict[str, Any]) -> str:
+    names = running.get("phases") or []
+    if not names:
+        return ""
+    phase = running.get("phase") or {}
+    progress = f" {phase['done']}/{phase.get('total', '?')}" if phase.get("done") is not None else ""
+    shown = [f"[grey50]{escape(n)}[/]" for n in names[:-1]] + [f"[reverse magenta] {escape(names[-1])}{progress} [/]"]
+    return " › ".join(shown)
+
+
+def now_markup(d: dict[str, Any], now: datetime) -> str:
+    focus = focus_configuration(d)
+    if focus is None:
+        return "Nothing planned."
+    running = d.get("running")
+    lines = [f"[b]{escape(focus['id'])}[/]"]
+    if running:
+        usual = running.get("usual_seconds") or running.get("expected_seconds")
+        lines.append(
+            f"item {escape(str(running['item']))} ({running['position']}/{running['total']}) · "
+            f"elapsed {format_duration(running['elapsed_seconds'])}"
+        )
+        timeout = running.get("timeout_seconds")
+        over = usual and running["elapsed_seconds"] > 3 * usual
+        lines.append(
+            f"[grey62]usual {format_duration(usual) if usual else '–'} ({running['usual_source']})"
+            f" · timeout {format_duration(timeout) if timeout else '–'}[/]"
+            + ("  [yellow]over 3× usual[/]" if over else "")
+        )
+        if phases := phases_markup(running):
+            lines.append(phases)
+    else:
+        lines.append("[grey62]nothing running right now[/]")
+    fraction = focus["done"] / (focus["total"] or 1)
+    lines += ["", f"{bar(fraction, 22)} {100 * fraction:.1f} %", ""]
+    lines.append(escape(results_line(focus)))
+    speed = d["speed"]["per_configuration"].get(focus["id"], {})
+    loads = ", ".join(f"{s:.1f} s" for s in speed.get("load_seconds", [])) or "–"
+    lines.append(f"{speed.get('tokens_per_second') or '–'} tok/s · load {loads}")
+    if d.get("cost"):
+        cost = d["cost"]
+        lines.append(
+            f"API cost ${cost['so_far_usd']:.2f}, expected ${cost['expected_total_usd']['low']:.2f}"
+            f"–{cost['expected_total_usd']['high']:.2f} · rate-limit waits {format_duration(cost['rate_limit_wait_seconds'])}"
+        )
+    lines += ["", *eta_lines(d, now), "", f"[grey62]{escape(settings_line(focus['settings']))}[/]"]
+    return "\n".join(lines)
+
+
+def machine_markup(d: dict[str, Any]) -> str:
+    machine = d["machine"]
+    latest = machine.get("latest") or {}
+    series = machine["series"]
+    throttling = latest.get("thermal_throttling") is True
+    lines: list[str] = []
+    if latest.get("temperature_c") is not None:
+        colour = "yellow" if throttling else "magenta"
+        lines += [
+            f"GPU {latest['temperature_c']:.0f} °C" + (" [yellow]throttling[/]" if throttling else ""),
+            f"[{colour}]{spark(series.get('temperature_c', []))}[/]",
+        ]
+    tokens = [i["tokens_per_second"] for i in d["speed"]["items"] if i.get("tokens_per_second") is not None]
+    if tokens:
+        lines += [f"tok/s {tokens[-1]:.1f}", f"[cyan]{spark(tokens)}[/]"]
+    lines.append("")
+    if latest.get("gpu_percent") is not None:
+        lines.append(f"GPU load {latest['gpu_percent']:.0f} %")
+    if latest.get("vram_used_mb") is not None:
+        lines.append(f"VRAM {latest['vram_used_mb'] / 1024:.1f}/{(latest.get('vram_total_mb') or 0) / 1024:.1f} GB")
+    if latest.get("ram_used_mb") is not None:
+        lines.append(f"RAM {latest['ram_used_mb'] / 1024:.1f}/{(latest.get('ram_total_mb') or 0) / 1024:.1f} GB")
+    if latest.get("power_w") is not None:
+        lines.append(f"{latest['power_w']:.0f} W")
+    seen = machine.get("thermal_throttling_seen")
+    lines.append(f"throttling {'unknown' if seen is None else 'seen' if seen else 'none'}")
+    if not latest:
+        lines = ["No machine-state samples yet."]
+    return "\n".join(lines).strip()
+
+
+def events_markup(d: dict[str, Any], count: int = EVENTS_SHOWN) -> str:
+    lines = []
+    for entry in d["log"][:count]:
+        text = escape(entry["text"])
+        moment = f"{datetime.fromisoformat(entry['t']).astimezone():%H:%M:%S}" if entry.get("t") else ""
+        lines.append(f"[grey50]{moment}[/] " + (f"[yellow]{text}[/]" if entry["warn"] else text))
+    return "\n".join(lines)
 
 
 class SessionList(Screen[None]):
@@ -148,7 +333,17 @@ class SessionList(Screen[None]):
 
 
 class SessionDetail(Screen[None]):
-    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape,backspace", "app.pop_screen", "Back"), Binding("q", "app.quit", "Quit")]
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("escape,backspace", "app.pop_screen", "Sessions"),
+        Binding("q", "app.quit", "Quit"),
+    ]
+
+    DEFAULT_CSS = """
+    #hdr { padding: 0 1; height: auto; margin-bottom: 1; }
+    #panels { grid-size: 3 2; grid-columns: 1fr 1.3fr 1fr; grid-rows: 1fr auto; padding: 0 1; }
+    #panels Static { border: round $primary-darken-2; padding: 0 1; height: 100%; }
+    #events { column-span: 3; height: auto; max-height: 10; }
+    """
 
     def __init__(self, session_id: str) -> None:
         super().__init__()
@@ -156,91 +351,33 @@ class SessionDetail(Screen[None]):
 
     def compose(self) -> ComposeResult:
         yield Header()
-        with VerticalScroll():
-            yield Static("", id="title")
-            yield Static("", id="eta")
-            yield Vertical(id="bars")
-            yield Static("", id="running")
-            yield Static("", id="settings")
-            yield Static("", id="results")
-            yield Vertical(
-                *[
-                    Horizontal(Static("", id=f"label-{key}", classes="spark-label"), Sparkline([], id=f"spark-{key}"), classes="spark-row")
-                    for key, _, _ in SPARKLINES
-                ],
-                id="machine",
-            )
+        yield Static("", id="hdr")
+        with Grid(id="panels"):
+            yield Static("", id="plan")
+            yield Static("", id="now")
+            yield Static("", id="machine")
             yield Static("", id="events")
         yield Footer()
 
-    DEFAULT_CSS = """
-    #bars { height: auto; }
-    .bar-row { height: 1; }
-    .bar-label { width: 22; }
-    .spark-row { height: 1; }
-    .spark-label { width: 22; }
-    Sparkline { width: 1fr; height: 1; }
-    #machine { height: auto; margin: 1 0; }
-    #eta { text-style: bold; }
-    """
-
     def on_mount(self) -> None:
-        self._bars: dict[str, ProgressBar] = {}
+        for name, title in (("plan", "Run plan"), ("now", "Now running"), ("machine", "Machine · 5 s"), ("events", "Events")):
+            self.query_one(f"#{name}", Static).border_title = title
         self.refresh_detail()
         self.set_interval(REFRESH_SECONDS, self.refresh_detail)
-
-    def _bar(self, key: str, label: str, done: int, total: int) -> None:
-        if key not in self._bars:
-            bar = ProgressBar(total=max(total, 1), show_eta=False)
-            self._bars[key] = bar
-            self.query_one("#bars", Vertical).mount(
-                Horizontal(Static(label, classes="bar-label"), bar, classes="bar-row")
-            )
-        self._bars[key].update(total=max(total, 1), progress=done)
 
     def refresh_detail(self) -> None:
         store: SessionStore = self.app.store  # type: ignore[attr-defined]
         d = store.detail(self.session_id)
         if d is None:
-            self.query_one("#title", Static).update("No such session.")
+            self.query_one("#hdr", Static).update("No such session.")
             return
-        title = Text.assemble(state_text(d["state"]), "  ", (d["title"], "bold"))
-        stop = stop_line(d)
-        self.query_one("#title", Static).update(Text.assemble(title, f"\n{stop}" if stop else ""))
-        eta = d["eta"]
-        self.query_one("#eta", Static).update(f"Remaining: {eta['text']}" if eta else "Done.")
-        self._bar("overall", "Overall", d["progress"]["done"], d["progress"]["total"])
-        for c in d["configurations"]:
-            self._bar(f"c-{c['id']}", f"  {c['id']}", c["done"], c["total"])
-        if len(d["progress"]["per_runtime"]) != len(d["configurations"]):
-            for name, p in d["progress"]["per_runtime"].items():
-                self._bar(f"r-{name}", f"  Runtime {name}", p["done"], p["total"])
-        self.query_one("#running", Static).update(running_line(d["running"]))
-        current = next((c for c in d["configurations"] if c["status"] == "running"), None) or next(
-            (c for c in d["configurations"] if c["status"] != "done"), d["configurations"][-1] if d["configurations"] else None
-        )
-        self.query_one("#settings", Static).update(settings_line(current["settings"]) if current else "")
-        speed = d["speed"]["per_configuration"]
-        lines = [results_line(c) for c in d["configurations"]]
-        lines += [
-            f"{name}: {v['tokens_per_second'] or '–'} tok/s · load {', '.join(f'{s:.1f} s' for s in v['load_seconds']) or '–'}"
-            for name, v in speed.items()
-        ]
-        if d["cost"]:
-            cost = d["cost"]
-            lines.append(
-                f"API cost ${cost['so_far_usd']:.2f}, expected ${cost['expected_total_usd']['low']:.2f}"
-                f"–{cost['expected_total_usd']['high']:.2f} · rate-limit waits {format_duration(cost['rate_limit_wait_seconds'])}"
-            )
-        self.query_one("#results", Static).update("\n".join(lines))
-        series = d["machine"]["series"]
-        latest = d["machine"]["latest"] or {}
-        for key, label, number in SPARKLINES:
-            values = [v for v in series.get(key, []) if v is not None]
-            now = latest.get(key)
-            self.query_one(f"#label-{key}", Static).update(f"{label} {number.format(now) if now is not None else '–'}")
-            self.query_one(f"#spark-{key}", Sparkline).data = values[-120:]
-        self.query_one("#events", Static).update("\n".join(event_line(e) for e in d["events"][-EVENTS_SHOWN:]))
+        now = datetime.now().astimezone()
+        self.query_one("#hdr", Static).update(header_markup(d))
+        self.query_one("#plan", Static).update(plan_markup(d))
+        self.query_one("#now", Static).update(now_markup(d, now))
+        self.query_one("#now", Static).border_title = "Now running" if d.get("running") else "Run configuration"
+        self.query_one("#machine", Static).update(machine_markup(d))
+        self.query_one("#events", Static).update(events_markup(d))
 
 
 class MonitorApp(App[None]):

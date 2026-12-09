@@ -364,3 +364,4 @@ def test_the_detail_carries_the_event_log_newest_first(tmp_path: Path) -> None:
     assert full["log"][0]["text"].startswith("Session completed")
     assert full["log"][-1]["text"] == "Session started"
     assert {"t", "text", "warn"} <= set(full["log"][0])
+    assert not any(e["text"].endswith(" started") and "#" in e["text"] for e in full["log"])

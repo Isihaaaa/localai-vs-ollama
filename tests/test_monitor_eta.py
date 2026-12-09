@@ -51,7 +51,7 @@ def test_the_band_reads_as_a_duration_and_a_finish_window() -> None:
 def test_an_assumed_band_says_so() -> None:
     text = describe_band(Band(600, 2400, ASSUMED), datetime(2026, 12, 8, 10, 0))
 
-    assert text == "10 min – 40 min, done today between 10:10 and 10:40 (assumed: nothing measured yet)"
+    assert text == "10 min – 40 min, done today between 10:10 and 10:40 (partly assumed: some of it has nothing measured yet)"
 
 
 def test_a_band_spanning_midnight_names_both_days() -> None:
