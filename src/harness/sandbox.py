@@ -24,7 +24,7 @@ from harness.runtimes import RuntimeUnavailable
 IMAGE = "localai-vs-ollama/humaneval-sandbox:1"
 """Bump the tag when the Dockerfile changes, so every machine rebuilds it."""
 DEFAULT_TIME_LIMIT_SECONDS = 30.0
-"""Per program, all its tests together; the slowest canonical HumanEval+ solution needs a few seconds."""
+"""Per program, all its tests together; the slowest canonical HumanEval+ solution needs about 10 s."""
 # Exit code of coreutils `timeout` when it stopped the program.
 _TIMED_OUT = 124
 _KILLED = 137

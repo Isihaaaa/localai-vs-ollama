@@ -73,7 +73,7 @@ One JSON object per line, appended, each with `t` and `type`. A line cut short b
 | `item_failed` | `configuration`, `item`, `error`, `attempts` | The item kept failing; the session goes on. |
 | `runtime_unreachable` | `runtime`, `error`, `wait_seconds` | A Runtime did not answer; the harness retries. |
 | `rate_limited` | `configuration`, `seconds` | A wait caused by an API rate limit (Reference model runs). |
-| `session_ended` | `reason`, optional `detail`, `result` | `completed`, `interrupted` (Ctrl+C), `runtime_lost` or `crashed`. |
+| `session_ended` | `reason`, optional `detail`, `result` | `completed`, `interrupted` (Ctrl+C), `runtime_lost` (a Runtime, or HumanEval+'s code sandbox, stayed unreachable) or `crashed`. |
 
 The latest `item_finished` or `item_failed` of an item counts. `from_journal: true` marks items finished before the contract existed, reported once when such a run resumes: they count as done, but not as measured item times.
 

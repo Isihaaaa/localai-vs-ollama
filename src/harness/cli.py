@@ -1,10 +1,10 @@
 """Command line entry point: ``uv run harness doctor`` / ``skeleton`` / ``gsm8k`` / ``mmlu`` / ``humaneval-python`` / ``reference`` / ``features`` / ``speed`` / ``charts`` / ``offline-check`` / ``watch``."""
 
 import argparse
+import json
 import shlex
 import sys
 import time
-import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -66,6 +66,10 @@ class _Benchmark:
     def test_split(self) -> Path:
         return self.ensure_split(REPO_ROOT / "data" / self.name / "test.jsonl")
 
+    def plan_settings(self) -> dict[str, Any]:
+        """What every Run configuration's settings in the Run plan get: the metric and ``settings``."""
+        return {"metric": self.metric, **self.settings}
+
 
 # One fresh container per HumanEval+ solution (#6).
 SANDBOX = DockerSandbox()
@@ -101,7 +105,7 @@ BENCHMARKS = {
             metric="pass@1",
             prepare=lambda: SANDBOX.ensure_image(REPO_ROOT / "docker" / "humaneval-sandbox"),
             scoring_phase="test execution",
-            settings={"metric": "pass@1", "sandbox": SANDBOX.describe()},
+            settings={"sandbox": SANDBOX.describe()},
         ),
     ]
 }
@@ -434,7 +438,7 @@ def _run(benchmark: _Benchmark, args: argparse.Namespace, argv: Sequence[str]) -
                 sample_machine=machine_sampler(LocalHost()),
                 request_timeout_seconds=REQUEST_TIMEOUT_S,
                 item_estimate_seconds=benchmark.item_estimate_seconds[thinking_mode],
-                extra_settings=benchmark.settings,
+                extra_settings=benchmark.plan_settings(),
                 scoring_phase=benchmark.scoring_phase,
             )
         except (RuntimeUnavailable, RuntimeRequestFailed, RunInterrupted) as error:
@@ -524,7 +528,7 @@ def _reference(args: argparse.Namespace, argv: Sequence[str]) -> int:
             item_estimate_seconds=benchmark.item_estimate_seconds[thinking_mode],
             hardware_profile="api",
             item_cost=model.cost_usd,
-            extra_settings={**benchmark.settings, **session_settings(model)},
+            extra_settings={**benchmark.plan_settings(), **session_settings(model)},
             scoring_phase=benchmark.scoring_phase,
         )
     except (RuntimeUnavailable, RuntimeRequestFailed, RunInterrupted) as error:
