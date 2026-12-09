@@ -62,6 +62,7 @@ class Labels:
     data: str
     questions: str
     vllm_caveat: str
+    reference_time_caveat: str
 
 
 HU = Labels(
@@ -84,6 +85,8 @@ HU = Labels(
     questions="kérdés",
     vllm_caveat="A vLLM más modellfájlt és kvantálást használ (W4A16, nem GGUF Q4_K_M): a sebessége összevethető, "
     "a pontossága csak tájékoztató.",
+    reference_time_caveat="A Claude ideje felhőben, az Anthropic API-n át mért, hálózattal együtt: más hardver, "
+    "nem a lokális gép.",
 )
 
 EN = Labels(
@@ -106,6 +109,8 @@ EN = Labels(
     questions="questions",
     vllm_caveat="vLLM uses a different Model file and Quantization (W4A16, not GGUF Q4_K_M): its speed is "
     "comparable, its accuracy indicative only.",
+    reference_time_caveat="Claude's time is measured in the cloud over the Anthropic API, network included: "
+    "different hardware, not the local machine.",
 )
 
 LANGUAGES = {"hu": HU, "en": EN}
@@ -222,7 +227,11 @@ class _Metric:
 
 
 def _bar_panels(
-    measurements: Sequence[Measurement], labels: Labels, title: str, metrics: Sequence[_Metric]
+    measurements: Sequence[Measurement],
+    labels: Labels,
+    title: str,
+    metrics: Sequence[_Metric],
+    notes: Sequence[str] = (),
 ) -> Figure | None:
     """Horizontal bars, one row per configuration, one panel per Benchmark and metric."""
     if not measurements:
@@ -266,6 +275,8 @@ def _bar_panels(
     note = footnote(measurements, labels)
     if _has_vllm(measurements):
         note += "\n" + labels.vllm_caveat
+    for extra in notes:
+        note += "\n" + extra
     return _finish(figure, title, note)
 
 
@@ -304,7 +315,7 @@ def _truncated(measurements: Sequence[Measurement], labels: Labels) -> Figure | 
 
 
 def _thinking(measurements: Sequence[Measurement], labels: Labels) -> Figure | None:
-    timed = [m for m in measurements if m.seconds_per_question and not m.configuration.is_reference]
+    timed = [m for m in measurements if m.seconds_per_question]
     seconds = _Metric(
         axis=labels.seconds_axis,
         value=lambda m: m.seconds_per_question or 0.0,
@@ -312,7 +323,8 @@ def _thinking(measurements: Sequence[Measurement], labels: Labels) -> Figure | N
         limit=lambda peak: peak * 1.25,
         ticks=lambda v: f"{v:.0f}",
     )
-    return _bar_panels(timed, labels, labels.thinking_title, [_accuracy_metric(labels, detail=False), seconds])
+    notes = [labels.reference_time_caveat] if any(m.configuration.is_reference for m in timed) else []
+    return _bar_panels(timed, labels, labels.thinking_title, [_accuracy_metric(labels, detail=False), seconds], notes)
 
 
 def _speed(speed: Sequence[SpeedMeasurement], labels: Labels) -> Figure | None:

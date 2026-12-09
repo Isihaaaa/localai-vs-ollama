@@ -167,6 +167,15 @@ def test_a_chart_without_data_is_skipped_and_its_old_image_removed(tmp_path: Pat
     assert written["accuracy"] == out / "accuracy.png"
 
 
+def test_reference_times_are_drawn_on_the_thinking_chart(tmp_path: Path) -> None:
+    results = tmp_path / "results"
+    _write(results, "reference", "sonnet", _benchmark_run(model="claude-sonnet-5-5", runtimes={"claude-api": 0.97}, machine_id=None))
+
+    written = build_charts(load_results(results), tmp_path / "charts", HU)
+
+    assert written["thinking"] == tmp_path / "charts" / "thinking.png"
+
+
 def test_no_results_at_all_builds_nothing_without_errors(tmp_path: Path) -> None:
     written = build_charts(load_results(tmp_path), tmp_path / "charts", HU)
 
