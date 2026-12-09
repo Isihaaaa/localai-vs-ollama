@@ -34,7 +34,7 @@ from harness.sampling import VENDOR
 from harness.selection import select_problems
 from harness.skeleton import run_skeleton
 
-# Generous: a 9B model with Thinking mode on a laptop GPU, or CPU-only, can take minutes.
+# Generous: a 9B model with Thinking mode on a laptop GPU, or with RAM offload, can take minutes.
 REQUEST_TIMEOUT_S = 1800
 # The doctor only asks for versions and model lists.
 DOCTOR_TIMEOUT_S = 10

@@ -67,7 +67,7 @@ from harness.sampling import SamplingProfile
 # 5: a machine-state summary (temperature, thermal throttling) from the Run monitor's samples (#27).
 RUN_SCHEMA_VERSION = 5
 
-# How the model sits on the machine. Every run so far loads it fully into VRAM; CPU-only comes with #9.
+# How the model sits on the machine. Every run so far loads it fully into VRAM.
 DEFAULT_HARDWARE_PROFILE = "vram"
 # The kind of work's rough per-item duration, used by the Run monitor before anything is measured.
 DEFAULT_ITEM_ESTIMATE_SECONDS = 60.0

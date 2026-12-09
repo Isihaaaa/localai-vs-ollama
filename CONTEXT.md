@@ -19,7 +19,7 @@ The operating system and GPU combination a machine runs, which decides where the
 _Avoid_: OS (alone), host
 
 **Hardware profile** (HU: hardverprofil):
-How the model is placed on the machine during a run: fully in VRAM, VRAM + RAM offload (part of the model in system memory), or CPU-only.
+How the model is placed on the machine during a run: fully in VRAM, or VRAM + RAM offload (part of the model in system memory).
 _Avoid_: environment, setup
 
 **Hardware tier** (HU: hardverszint):
