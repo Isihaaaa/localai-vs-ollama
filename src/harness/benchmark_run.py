@@ -17,7 +17,8 @@ import json
 import os
 import time
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -25,6 +26,19 @@ from typing import Any, TypeVar
 
 from harness.benchmark import BenchmarkQuestion
 from harness.machine import MachineDescription
+from harness.measurement_session import (
+    COMPLETED,
+    CRASHED,
+    HEARTBEAT_SECONDS,
+    INTERRUPTED,
+    RUNTIME_LOST,
+    MachineSampler,
+    MeasurementSession,
+    PlannedConfiguration,
+    SESSION_DIR,
+    no_machine_state,
+    utc_now,
+)
 from harness.model_file import ModelFile
 from harness.results import (
     machine_field,
@@ -35,6 +49,7 @@ from harness.results import (
     write_result,
 )
 from harness.runtimes import (
+    CONTEXT_WINDOW,
     MAX_TOKENS,
     Runtime,
     RuntimeRequestFailed,
@@ -49,7 +64,13 @@ from harness.sampling import SamplingProfile
 # answers; truncated answers count as wrong.
 # 3: unparseable answers, and per-subject accuracy for Benchmarks with subjects (MMLU).
 # 4: the reasoning effort sent for the Thinking mode (#29).
-RUN_SCHEMA_VERSION = 4
+# 5: a machine-state summary (temperature, thermal throttling) from the Run monitor's samples (#27).
+RUN_SCHEMA_VERSION = 5
+
+# How the model sits on the machine. Every run so far loads it fully into VRAM; CPU-only comes with #9.
+DEFAULT_HARDWARE_PROFILE = "vram"
+# The kind of work's rough per-item duration, used by the Run monitor before anything is measured.
+DEFAULT_ITEM_ESTIMATE_SECONDS = 60.0
 
 # Waits before each retry: a restarting container usually answers within two minutes.
 DEFAULT_BACKOFF_SECONDS = (10.0, 30.0, 90.0)
@@ -259,6 +280,15 @@ def run_benchmark(
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.perf_counter,
     progress: Callable[[str], None] = lambda line: None,
+    command: str | None = None,
+    wall_clock: Callable[[], datetime] = utc_now,
+    sample_machine: MachineSampler = no_machine_state,
+    heartbeat_seconds: float = HEARTBEAT_SECONDS,
+    request_timeout_seconds: float | None = None,
+    item_estimate_seconds: float = DEFAULT_ITEM_ESTIMATE_SECONDS,
+    hardware_profile: str = DEFAULT_HARDWARE_PROFILE,
+    item_cost: ItemCost | None = None,
+    extra_settings: Mapping[str, Any] | None = None,
 ) -> Path:
     """Ask every Runtime every problem, resuming a previous attempt if there is one.
 
@@ -275,6 +305,15 @@ def run_benchmark(
 
     ``progress`` receives one human-readable line per question, retry and
     resumed Runtime, for a person watching a long run.
+
+    With a ``command`` (the one that resumes the run) the run is a Measurement
+    session the Run monitor can watch: it writes the Run plan, events and
+    machine-state samples from ``sample_machine`` every ``heartbeat_seconds``
+    under ``session/`` in the run's folder (``measurement_session``). The run id
+    and the journal are the same with or without it. ``item_cost`` prices one
+    answer from its prompt and completion tokens (Reference model runs), and
+    each Work item then reports it as its ``cost_usd`` metric. ``extra_settings``
+    are added to every Run configuration's settings in the Run plan.
     """
     comparison = RuntimeComparison(
         model,
@@ -290,7 +329,58 @@ def run_benchmark(
     manifest = _Manifest.open(run_dir / "manifest.json", now)
     journal = _Journal(run_dir / "journal.jsonl")
     retrying = _Retrying(backoff_seconds, sleep, progress)
+    session = (
+        _start_session(
+            comparison,
+            run_dir,
+            command,
+            selection,
+            machine,
+            request_timeout_seconds,
+            item_estimate_seconds,
+            hardware_profile,
+            wall_clock,
+            progress,
+            extra_settings or {},
+        )
+        if command is not None
+        else None
+    )
+    report: _Report | None = None
+    if session is not None:
+        report = _reporter(session, item_cost)
+        _report_journaled(report, session, comparison, journal)
+        retrying.on_retry = _retry_reporter(session)
 
+    with session.running(sample_machine, heartbeat_seconds, lost=(RunInterrupted,)) if session else _nothing():
+        _ask_all(comparison, run_dir, manifest, journal, retrying, clock, progress, session, report)
+
+    result = _result(comparison, selection, manifest, journal, machine, run_dir)
+    if session:
+        result["machine_state"] = session.machine_state_summary()
+    name = (
+        f"{stamp(manifest.started_at)}-{comparison.benchmark}-{model}"
+        f"-thinking-{thinking_mode}-{sampling.name}.json"
+    )
+    path = write_result(results_dir / machine.machine_id / name, result)
+    if session:
+        session.event("session_ended", reason=COMPLETED, result=path.name)
+    return path
+
+
+def _ask_all(
+    comparison: RuntimeComparison,
+    run_dir: Path,
+    manifest: "_Manifest",
+    journal: "_Journal",
+    retrying: "_Retrying",
+    clock: Callable[[], float],
+    progress: Callable[[str], None],
+    session: MeasurementSession | None,
+    report: "_Report | None" = None,
+) -> None:
+    """Ask every Runtime every question it has no answer to yet, one Runtime after the other."""
+    problems, model = comparison.problems, comparison.model
     for configuration in comparison.configurations():
         runtime = configuration.runtime
         pending = [p for p in problems if not journal.is_answered(runtime.name, p.index)]
@@ -303,26 +393,175 @@ def run_benchmark(
         if not pending:
             continue
         try:
-            manifest.record_version(runtime.name, retrying(runtime.version, f"{runtime.name} version"))
+            version = retrying(runtime.version, f"{runtime.name} version", runtime.name)
+            manifest.record_version(runtime.name, version)
+            if session:
+                session.event("configuration_started", configuration=runtime.name, runtime_version=version)
             load_started = clock()
-            retrying(lambda: runtime.load(model), f"{runtime.name} loading {model}")
-            journal.append(_Load(runtime.name, round(clock() - load_started, 3)))
+            retrying(lambda: runtime.load(model), f"{runtime.name} loading {model}", runtime.name)
+            load = _Load(runtime.name, round(clock() - load_started, 3))
+            journal.append(load)
+            if session:
+                session.event("model_loaded", configuration=runtime.name, model=model, seconds=load.seconds)
             for position, problem in enumerate(pending, start=done + 1):
+                if session:
+                    session.event("item_started", configuration=runtime.name, item=str(problem.index))
                 outcome = _ask(configuration, problem, run_dir, journal, retrying, clock)
+                if report:
+                    report(outcome)
                 progress(f"{runtime.name} {position}/{len(problems)} #{problem.index}: {_describe(outcome)}")
-            retrying(lambda: runtime.unload(model), f"{runtime.name} unloading {model}")
+            retrying(lambda: runtime.unload(model), f"{runtime.name} unloading {model}", runtime.name)
+            if session:
+                session.event("model_unloaded", configuration=runtime.name, model=model)
         except RuntimeUnavailable as error:
             raise RunInterrupted(
                 f"{error} The run stopped; its progress is kept in {run_dir}. "
                 "Run the same command again to continue where it stopped."
             ) from error
 
-    result = _result(comparison, selection, manifest, journal, machine, run_dir)
-    name = (
-        f"{stamp(manifest.started_at)}-{comparison.benchmark}-{model}"
-        f"-thinking-{thinking_mode}-{sampling.name}.json"
+
+@contextmanager
+def _nothing() -> Iterator[None]:
+    yield
+
+
+def _start_session(
+    comparison: RuntimeComparison,
+    run_dir: Path,
+    command: str,
+    selection: str,
+    machine: MachineDescription,
+    request_timeout_seconds: float | None,
+    item_estimate_seconds: float,
+    hardware_profile: str,
+    wall_clock: Callable[[], datetime],
+    progress: Callable[[str], None],
+    extra_settings: Mapping[str, Any],
+) -> MeasurementSession:
+    items = [str(p.index) for p in comparison.problems]
+    configurations = [
+        PlannedConfiguration(
+            id=runtime.name,
+            settings={
+                "kind": comparison.benchmark,
+                "model": comparison.model,
+                "model_file": comparison.model_file.name,
+                "model_file_sha256": comparison.model_file.sha256,
+                "quantization": comparison.model_file.quantization_label(),
+                "runtime": runtime.name,
+                "hardware_profile": hardware_profile,
+                "thinking_mode": comparison.thinking_mode.value,
+                "reasoning_effort": comparison.reasoning_effort,
+                "sampling_profile": comparison.sampling.name,
+                "sampling": comparison.sampling.request_fields(),
+                "selection": selection,
+                "max_tokens": MAX_TOKENS,
+                "context_window": CONTEXT_WINDOW,
+                "request_timeout_seconds": request_timeout_seconds,
+                **extra_settings,
+            },
+            items=items,
+            item_estimate_seconds=item_estimate_seconds,
+            prior_key={
+                "kind": comparison.benchmark,
+                "model_file": comparison.model_file.name,
+                "runtime": runtime.name,
+                "thinking_mode": comparison.thinking_mode.value,
+                "sampling_profile": comparison.sampling.name,
+            },
+        )
+        for runtime in comparison.runtimes
+    ]
+    return MeasurementSession.start(
+        run_dir / SESSION_DIR,
+        session_id=run_dir.name,
+        kind=comparison.benchmark,
+        title=(
+            f"{comparison.benchmark} {comparison.model}, Thinking mode {comparison.thinking_mode.value}, "
+            f"{comparison.sampling.name}, {selection}"
+        ),
+        command=command,
+        machine_id=machine.machine_id,
+        configurations=configurations,
+        wall_clock=wall_clock,
+        warn=progress,
     )
-    return write_result(results_dir / machine.machine_id / name, result)
+
+
+ItemCost = Callable[[int, int], float]
+"""What one answer cost in USD, from its prompt and completion tokens."""
+
+_Report = Callable[..., None]
+
+
+def _reporter(session: MeasurementSession, item_cost: ItemCost | None) -> _Report:
+    def report(outcome: _Outcome, from_journal: bool = False) -> None:
+        _report(session, outcome, item_cost, from_journal)
+
+    return report
+
+
+def _report_journaled(
+    report: _Report, session: MeasurementSession, comparison: RuntimeComparison, journal: "_Journal"
+) -> None:
+    """Report outcomes journaled before the contract existed (or before the events were written)."""
+    for runtime in comparison.runtimes:
+        for index, outcome in sorted(journal.outcomes(runtime.name).items()):
+            if not session.reported(runtime.name, str(index)):
+                report(outcome, from_journal=True)
+
+
+def _report(
+    session: MeasurementSession, outcome: _Outcome, item_cost: ItemCost | None, from_journal: bool = False
+) -> None:
+    if isinstance(outcome, _Failed):
+        extra = {"from_journal": True} if from_journal else {}
+        session.event(
+            "item_failed",
+            configuration=outcome.runtime,
+            item=str(outcome.index),
+            error=outcome.error,
+            attempts=outcome.attempts,
+            **extra,
+        )
+        return
+    metrics: dict[str, Any] = {
+        "correct": outcome.counts_as_correct,
+        "truncated": outcome.truncated,
+        "reasoned": outcome.reasoned,
+        "unparseable": outcome.extracted is None and not outcome.truncated,
+        "prompt_tokens": outcome.prompt_tokens,
+        "completion_tokens": outcome.completion_tokens,
+        "attempts": outcome.attempts,
+    }
+    if item_cost is not None and outcome.prompt_tokens is not None and outcome.completion_tokens is not None:
+        metrics["cost_usd"] = item_cost(outcome.prompt_tokens, outcome.completion_tokens)
+    session.item_finished(
+        outcome.runtime,
+        str(outcome.index),
+        seconds=outcome.generation_seconds,
+        metrics=metrics,
+        from_journal=from_journal,
+    )
+
+
+def _retry_reporter(session: MeasurementSession) -> "_RetryHook":
+    def on_retry(runtime: str | None, item: str | None, error: Exception, wait: float, attempt: int) -> None:
+        if isinstance(error, RuntimeUnavailable) and not isinstance(error, RuntimeTimeout):
+            session.event("runtime_unreachable", runtime=runtime, error=str(error), wait_seconds=wait)
+        if isinstance(error, RuntimeRequestFailed) and error.status_code == 429:
+            session.event("rate_limited", configuration=runtime, seconds=wait)
+        if runtime is not None and item is not None:
+            session.event(
+                "item_retried",
+                configuration=runtime,
+                item=item,
+                attempt=attempt,
+                reason=str(error),
+                wait_seconds=wait,
+            )
+
+    return on_retry
 
 
 def _ask(
@@ -344,7 +583,9 @@ def _ask(
         return response, clock() - started
 
     try:
-        response, generation_seconds = retrying(timed_chat, f"{runtime.name} #{problem.index}")
+        response, generation_seconds = retrying(
+            timed_chat, f"{runtime.name} #{problem.index}", runtime.name, str(problem.index)
+        )
     except (RuntimeTimeout, RuntimeRequestFailed) as error:
         # The Runtime is up, but this question keeps failing: record it and go on.
         failed = _Failed(runtime.name, problem.index, str(error), retrying.attempts)
@@ -384,6 +625,10 @@ def _describe(outcome: _Outcome) -> str:
     return f"{verdict} ({', '.join(details)})"
 
 
+_RetryHook = Callable[[str | None, str | None, Exception, float, int], None]
+"""Told of every retry: Runtime, Work item (or None), the error, the wait and the attempt that failed."""
+
+
 class _Retrying:
     """Calls a Runtime, retrying transient errors after each backoff wait."""
 
@@ -398,9 +643,13 @@ class _Retrying:
         self._progress = progress
         self.attempts = 0
         """How many attempts the latest call made, the failed ones included."""
+        self.on_retry: _RetryHook | None = None
 
-    def __call__(self, call: Callable[[], T], what: str) -> T:
-        """Run ``call``; ``what`` names it in the progress lines about retries."""
+    def __call__(self, call: Callable[[], T], what: str, runtime: str | None = None, item: str | None = None) -> T:
+        """Run ``call``; ``what`` names it in the progress lines about retries.
+
+        ``runtime`` and ``item`` say whom the call is for, for ``on_retry``.
+        """
         self.attempts = 0
         timeouts = 0
         for wait in [*self._backoff, None]:
@@ -412,6 +661,8 @@ class _Retrying:
                 if wait is None or not _is_transient(error) or timeouts >= MAX_TIMEOUTS_PER_CALL:
                     raise
                 self._progress(f"{what}: {error} Retrying in {wait:g} s.")
+                if self.on_retry:
+                    self.on_retry(runtime, item, error, wait, self.attempts)
             self._sleep(wait)
         raise AssertionError("unreachable: the last attempt returns or raises")
 

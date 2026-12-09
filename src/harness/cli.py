@@ -1,6 +1,7 @@
-"""Command line entry point: ``uv run harness doctor`` / ``skeleton`` / ``gsm8k`` / ``mmlu`` / ``reference`` / ``features`` / ``speed`` / ``charts`` / ``offline-check``."""
+"""Command line entry point: ``uv run harness doctor`` / ``skeleton`` / ``gsm8k`` / ``mmlu`` / ``reference`` / ``features`` / ``speed`` / ``charts`` / ``offline-check`` / ``watch``."""
 
 import argparse
+import shlex
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -15,6 +16,8 @@ from harness.benchmark import BenchmarkQuestion
 from harness.benchmark_run import RunInterrupted, run_benchmark
 from harness.doctor import format_checklist, run_checks
 from harness.machine import REPO_ROOT, LocalHost, MachineDescription, describe_machine
+from harness.machine_state import machine_sampler
+from harness.measurement_session import COMPLETED, SESSION_DIR, MeasurementSession, PlannedConfiguration
 from harness.model_file import ModelFile
 from harness.runtimes import (
     LocalAI,
@@ -26,6 +29,7 @@ from harness.runtimes import (
     Vllm,
 )
 from harness.models import CORE_MODEL, MODELS, Model
+from harness.results import stamp
 from harness.sampling import VENDOR
 from harness.selection import select_problems
 from harness.skeleton import run_skeleton
@@ -45,6 +49,8 @@ class _Benchmark:
     ensure_split: Callable[[Path], Path]
     count: Callable[[Path], int]
     load: Callable[[Path, list[int]], Sequence[BenchmarkQuestion]]
+    item_estimate_seconds: dict[ThinkingMode, float]
+    """Rough seconds per question for the Run monitor until this machine has measured some."""
 
     def test_split(self) -> Path:
         return self.ensure_split(REPO_ROOT / "data" / self.name / "test.jsonl")
@@ -53,8 +59,23 @@ class _Benchmark:
 BENCHMARKS = {
     b.name: b
     for b in [
-        _Benchmark("gsm8k", "GSM8K", gsm8k.ensure_test_split, gsm8k.count_problems, gsm8k.load_problems),
-        _Benchmark("mmlu", "MMLU", mmlu.ensure_test_split, mmlu.count_questions, mmlu.load_questions),
+        # From the Core model on the RTX 3080 laptop: GSM8K ~50-130 s per problem with Thinking mode on.
+        _Benchmark(
+            "gsm8k",
+            "GSM8K",
+            gsm8k.ensure_test_split,
+            gsm8k.count_problems,
+            gsm8k.load_problems,
+            {ThinkingMode.ON: 90.0, ThinkingMode.OFF: 15.0},
+        ),
+        _Benchmark(
+            "mmlu",
+            "MMLU",
+            mmlu.ensure_test_split,
+            mmlu.count_questions,
+            mmlu.load_questions,
+            {ThinkingMode.ON: 90.0, ThinkingMode.OFF: 20.0},
+        ),
     ]
 }
 
@@ -104,6 +125,17 @@ def main(argv: list[str] | None = None) -> int:
         "offline-check",
         help="Prove the offline stack's containers cannot reach the internet (docker-compose.offline.yml)",
     )
+    watch = commands.add_parser(
+        "watch", help="Run monitor: a read-only live view of this machine's Measurement sessions"
+    )
+    watch.add_argument("--tui", action="store_true", help="Compact terminal view instead of the web page")
+    watch.add_argument(
+        "--lan",
+        action="store_true",
+        help="Open the web page to the local network, behind a one-time access key (default: this machine only)",
+    )
+    watch.add_argument("--port", type=int, default=8765, help="Web page port (default: 8765)")
+    argv = sys.argv[1:] if argv is None else argv
     args = parser.parse_args(argv)
     if args.command == "offline-check":
         return _offline_check()
@@ -111,14 +143,16 @@ def main(argv: list[str] | None = None) -> int:
         return _doctor(args)
     if args.command == "charts":
         return _charts(args)
+    if args.command == "watch":
+        return _watch(args)
     if args.command == "speed":
-        return _speed(args)
+        return _speed(args, argv)
     if args.command == "reference":
-        return _reference(args)
+        return _reference(args, argv)
     if args.command == "features":
-        return _features(args)
+        return _features(args, argv)
     if args.command in BENCHMARKS:
-        return _run(BENCHMARKS[args.command], args)
+        return _run(BENCHMARKS[args.command], args, argv)
     return _skeleton(args)
 
 
@@ -277,6 +311,27 @@ def _charts(args: argparse.Namespace) -> int:
     return 0
 
 
+def _watch(args: argparse.Namespace) -> int:
+    from harness.monitor.sessions import SessionStore
+
+    store = SessionStore(REPO_ROOT / "runs", REPO_ROOT / "results")
+    if args.tui:
+        if args.lan:
+            print("error: --lan is for the web page; the terminal view is local only", file=sys.stderr)
+            return 2
+        from harness.monitor.tui import MonitorApp
+
+        MonitorApp(store).run()
+        return 0
+    from harness.monitor.web import serve
+
+    try:
+        serve(store, port=args.port, lan=args.lan)
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
 def _shown(path: Path) -> Path:
     return path.relative_to(REPO_ROOT) if path.is_relative_to(REPO_ROOT) else path
 
@@ -306,7 +361,12 @@ def _skeleton(args: argparse.Namespace) -> int:
     return 0
 
 
-def _run(benchmark: _Benchmark, args: argparse.Namespace) -> int:
+def _resume_command(argv: Sequence[str]) -> str:
+    """The exact command that resumes this Measurement session, shown by the Run monitor when it is interrupted."""
+    return shlex.join(["uv", "run", "harness", *argv])
+
+
+def _run(benchmark: _Benchmark, args: argparse.Namespace, argv: Sequence[str]) -> int:
     split = benchmark.test_split()
     try:
         indices, selection = select_problems(
@@ -342,6 +402,10 @@ def _run(benchmark: _Benchmark, args: argparse.Namespace) -> int:
                 raw_dir=REPO_ROOT / "runs",
                 now=datetime.now(UTC),
                 progress=_print_progress,
+                command=_resume_command(argv),
+                sample_machine=machine_sampler(LocalHost()),
+                request_timeout_seconds=REQUEST_TIMEOUT_S,
+                item_estimate_seconds=benchmark.item_estimate_seconds[thinking_mode],
             )
         except (RuntimeUnavailable, RuntimeRequestFailed, RunInterrupted) as error:
             print(f"error: {error}", file=sys.stderr)
@@ -354,10 +418,17 @@ def _run(benchmark: _Benchmark, args: argparse.Namespace) -> int:
     return 0
 
 
-def _reference(args: argparse.Namespace) -> int:
+def _reference(args: argparse.Namespace, argv: Sequence[str]) -> int:
     import anthropic
 
-    from harness.reference import API_DEFAULTS, REFERENCE_MODELS, RESULTS_DIR, ClaudeReference, estimate_cost
+    from harness.reference import (
+        API_DEFAULTS,
+        REFERENCE_MODELS,
+        RESULTS_DIR,
+        ClaudeReference,
+        estimate_cost,
+        session_settings,
+    )
 
     benchmark = BENCHMARKS[args.benchmark]
     split = benchmark.test_split()
@@ -408,6 +479,13 @@ def _reference(args: argparse.Namespace) -> int:
             raw_dir=REPO_ROOT / "runs",
             now=datetime.now(UTC),
             progress=_print_progress,
+            command=_resume_command(_confirmed(argv)),
+            sample_machine=machine_sampler(LocalHost()),
+            request_timeout_seconds=REQUEST_TIMEOUT_S,
+            item_estimate_seconds=benchmark.item_estimate_seconds[thinking_mode],
+            hardware_profile="api",
+            item_cost=model.cost_usd,
+            extra_settings=session_settings(model),
         )
     except (RuntimeUnavailable, RuntimeRequestFailed, RunInterrupted) as error:
         print(f"error: {error}", file=sys.stderr)
@@ -419,8 +497,13 @@ def _reference(args: argparse.Namespace) -> int:
     return 0
 
 
-def _features(args: argparse.Namespace) -> int:
-    from harness.features import markdown, probe_all, result_document, result_name
+def _confirmed(argv: Sequence[str]) -> list[str]:
+    """The command with ``--yes``, so resuming it from the Run monitor's hint asks nothing again."""
+    return [*argv] if "--yes" in argv else [*argv, "--yes"]
+
+
+def _features(args: argparse.Namespace, argv: Sequence[str]) -> int:
+    from harness.features import markdown, plan, probe_all, result_document, result_name
     from harness.results import write_result
 
     now = datetime.now(UTC)
@@ -429,22 +512,56 @@ def _features(args: argparse.Namespace) -> int:
         runtimes = _runtimes(http, args)
         try:
             _wait_until_ready(runtimes, CORE_MODEL, args.wait)
-            versions = {r.name: r.version() for r in runtimes}
-            matrix = probe_all(runtimes, CORE_MODEL.name, progress=_print_progress)
+            session = _one_shot_session(
+                "features", f"features {CORE_MODEL.name}", machine, now, plan(runtimes, CORE_MODEL.name), argv
+            )
+            with session.running(machine_sampler(LocalHost()), lost=(RuntimeUnavailable, RuntimeRequestFailed)):
+                versions = {r.name: r.version() for r in runtimes}
+                matrix = probe_all(runtimes, CORE_MODEL.name, progress=_print_progress, session=session)
         except (RuntimeUnavailable, RuntimeRequestFailed) as error:
             print(f"error: {error}", file=sys.stderr)
             return 1
+        except KeyboardInterrupt:
+            print("Interrupted; nothing written. Run the command again.", file=sys.stderr)
+            return 130
     document = result_document(matrix, CORE_MODEL.name, machine, versions, now)
     path = write_result(REPO_ROOT / "results" / machine.machine_id / result_name(now), document)
     doc = REPO_ROOT / "docs" / "feature-matrix.md"
     doc.write_text(markdown(document), encoding="utf-8")
+    session.event("session_ended", reason=COMPLETED, result=path.name)
     print(f"Result written to {path.relative_to(REPO_ROOT)}; {doc.relative_to(REPO_ROOT)} regenerated")
     return 0
 
 
-def _speed(args: argparse.Namespace) -> int:
+def _one_shot_session(
+    kind: str,
+    title: str,
+    machine: MachineDescription,
+    now: datetime,
+    configurations: Sequence[PlannedConfiguration],
+    argv: Sequence[str],
+) -> MeasurementSession:
+    """A Measurement session for work that is not resumed: each start is a new session.
+
+    Its command starts the work again from the beginning.
+    """
+    session_id = f"{stamp(now)}-{kind}"
+    return MeasurementSession.start(
+        REPO_ROOT / "runs" / machine.machine_id / session_id / SESSION_DIR,
+        session_id=session_id,
+        kind=kind,
+        title=title,
+        command=_resume_command(argv),
+        machine_id=machine.machine_id,
+        configurations=configurations,
+        resumable=False,
+        warn=_print_progress,
+    )
+
+
+def _speed(args: argparse.Namespace, argv: Sequence[str]) -> int:
     from harness.results import write_result
-    from harness.speed import measure, result_name
+    from harness.speed import measure, plan, result_name
 
     now = datetime.now(UTC)
     machine = _machine(args)
@@ -457,17 +574,24 @@ def _speed(args: argparse.Namespace) -> int:
             return 2
         try:
             _wait_until_ready(runtimes, CORE_MODEL, args.wait)
-            document = measure(
-                runtimes,
-                CORE_MODEL.name,
-                model_file,
-                machine,
-                now,
-                levels=args.levels,
-                samples=args.samples,
-                max_tokens=args.max_tokens,
-                progress=_print_progress,
+            configurations = plan(runtimes, CORE_MODEL.name, model_file, args.levels, args.samples, args.max_tokens)
+            session = _one_shot_session(
+                "speed", f"speed {CORE_MODEL.name}, concurrency {'/'.join(map(str, args.levels))}",
+                machine, now, configurations, argv,
             )
+            with session.running(machine_sampler(LocalHost()), lost=(RuntimeUnavailable, RuntimeRequestFailed)):
+                document = measure(
+                    runtimes,
+                    CORE_MODEL.name,
+                    model_file,
+                    machine,
+                    now,
+                    levels=args.levels,
+                    samples=args.samples,
+                    max_tokens=args.max_tokens,
+                    progress=_print_progress,
+                    session=session,
+                )
         except (RuntimeUnavailable, RuntimeRequestFailed) as error:
             print(f"error: {error}", file=sys.stderr)
             return 1
@@ -475,6 +599,7 @@ def _speed(args: argparse.Namespace) -> int:
             print("Interrupted; nothing written. Run the command again.", file=sys.stderr)
             return 130
     path = write_result(REPO_ROOT / "results" / machine.machine_id / result_name(now, CORE_MODEL.name), document)
+    session.event("session_ended", reason=COMPLETED, result=path.name)
     for entry in document["results"]:
         print(
             f"{entry['runtime']} x{entry['concurrency']}: {entry['tokens_per_second']} tok/s, "

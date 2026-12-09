@@ -113,6 +113,7 @@ def run(
     benchmark: str = "gsm8k",
     reasoning_effort: str | None = None,
     model: str = MODEL,
+    **extra: Any,
 ) -> Path:
     http = httpx.Client(transport=httpx.MockTransport(fake.handler))
     runtimes: list[Runtime] = [LocalAI(http, LOCALAI_URL), Ollama(http, OLLAMA_URL)]
@@ -134,6 +135,7 @@ def run(
         sleep=(sleeps if sleeps is not None else []).append,
         clock=lambda: fake.seconds,
         progress=fake.progress.append,
+        **extra,
     )
 
 
