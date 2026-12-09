@@ -229,6 +229,7 @@ This starts at the next 00:00 (`-At 22:30` or a date and time to change it) and 
 
 - keeps the machine from sleeping until it ends (the screen may turn off);
 - starts Docker Desktop if needed, runs `docker compose up -d` and waits up to 30 minutes for `harness doctor` to pass;
+  a vLLM night (`night-3`) instead stops LocalAI and Ollama, starts vLLM alone and waits until it lists the Core model;
 - runs the commands one after another, each with its own log in `runs/logs/<night>-<start time>/`, plus `night.log` with start, end and exit code of every command and a summary. A failing command is logged and the next one runs;
 - at `-StopAt`, kills the running command and skips the rest. Every answer is already journaled, so only the question in progress is lost: run the same night script again (`.\scripts\nights\night-1.ps1`) to resume.
 
