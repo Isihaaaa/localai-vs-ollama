@@ -1,0 +1,82 @@
+{
+  "schema_version": 5,
+  "kind": "benchmark-run",
+  "run_id": "gsm8k-claude-haiku-5-5-bec3362f0453",
+  "started_at": "2026-12-09T22:22:54.073004+00:00",
+  "model": "claude-haiku-5-5",
+  "model_file": {
+    "name": "claude-haiku-5-5",
+    "sha256": null
+  },
+  "thinking_mode": "on",
+  "reasoning_effort": "high",
+  "sampling": {
+    "profile": "vendor",
+    "temperature": 1.0,
+    "top_p": 1.0,
+    "presence_penalty": 0.0,
+    "top_k": 0,
+    "min_p": 0.0,
+    "repeat_penalty": 1.0,
+    "seed": 20261119
+  },
+  "context_window": 16384,
+  "benchmark": {
+    "name": "gsm8k",
+    "questions": 200,
+    "selection": "subset-200"
+  },
+  "machine": {
+    "machine_id": "reference",
+    "os": "Windows 11 (10.0.26300)",
+    "cpu": "AMD Ryzen 9 5900HX with Radeon Graphics",
+    "memory_gb": 63,
+    "gpus": [
+      {
+        "name": "NVIDIA GeForce RTX 3080 Laptop GPU",
+        "vram_mb": 16384,
+        "driver": "591.44"
+      }
+    ],
+    "script_version": "0.1.0",
+    "script_commit": "1029a91",
+    "platform": "windows-nvidia",
+    "runtime_path": "docker",
+    "model_memory_gb": 16.0,
+    "hardware_tier": "M",
+    "runtime_versions": {
+      "claude-api": "claude-haiku-5-5 (Claude Haiku 5.5, released 2026-10-07)"
+    }
+  },
+  "results": [
+    {
+      "runtime": "claude-api",
+      "answered": 200,
+      "correct": 190,
+      "failed": 0,
+      "unparseable": 0,
+      "unparseable_indices": [],
+      "retries": 0,
+      "truncated": 0,
+      "reasoned": 165,
+      "accuracy": 0.95,
+      "failures": [],
+      "raw_responses_sha256": "8cd094e1a0ab45fd330b0814a8d4e7683abb905ace8fc51840c701e07ac34694",
+      "performance": {
+        "load_seconds": 0.0,
+        "generation_seconds": 393.982,
+        "prompt_tokens": 27222,
+        "completion_tokens": 57373,
+        "tokens_per_second": 145.62
+      }
+    }
+  ],
+  "machine_state": {
+    "samples": 80,
+    "temperature_c": {
+      "mean": 48.2,
+      "max": 49.0
+    },
+    "thermal_throttling": false
+  }
+}
