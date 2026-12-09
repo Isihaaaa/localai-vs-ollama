@@ -9,7 +9,7 @@ The harness side is `src/harness/measurement_session.py` (`MeasurementSession`),
 - A **Measurement session** is one start: one `harness gsm8k`, `mmlu`, `humaneval-python`, `reference`, `speed` or `features` command now, a Run preset later. A resumable kind of work (`gsm8k`, `mmlu`, `humaneval-python`, `reference`) stays the same session across interruptions and resumes: starting the same command again appends to the same files. Work that is not resumed (`speed`, `features`) starts a new session each time, and its `command` starts it again from the beginning.
 - A session has one or more **Run configurations**, each with its ordered **Work items**. A Work item is the smallest step that is retried and resumed on its own: a question, a HumanEval problem, a speed sample, a feature check.
 - A Work item may report **phases** (generation → test execution; tool calls 12/50). The monitor shows them on the running item only; they are not steps of their own.
-- **Metrics** are an open bag per Work item. The monitor draws them generically: booleans are counted (`correct`, `truncated`, `reasoned`), numbers are summed (`prompt_tokens`, `completion_tokens`, `tool_calls`, `cost_usd`). A few names mean more: `correct` gives accuracy, `completion_tokens` over the item's `seconds` gives tok/s, and `cost_usd` turns on the API cost panel.
+- **Metrics** are an open bag per Work item. The monitor draws them generically: booleans are counted (`correct`, `truncated`, `reasoned`), numbers are summed (`prompt_tokens`, `completion_tokens`, `tool_calls`, `cost_usd`). A few names mean more: `correct` gives accuracy, `completion_tokens` over the item's `seconds` gives tok/s (over its `generation_seconds` metric instead, when the item does more than generate, such as HumanEval+ running its tests), and `cost_usd` turns on the API cost panel.
 
 ## Files
 
@@ -55,7 +55,7 @@ Written once, when the session first starts, and never replaced: a monitor may h
 - `command` is the exact command that resumes the session; the monitor shows it for an interrupted session. `resumable` is `false` for work that is not resumed (`speed`, `features`): there the command starts the work again, and the monitor says so.
 - `settings` is shown as it is: the names above are shown with labels, any other key as it is. The Runtime version is not known when the plan is written; it comes with the `configuration_started` event.
 - `item_estimate_seconds` is the kind of work's rough per-item duration (a GSM8K question takes seconds, a speed sample longer). The monitor uses it only while nothing better is known, and marks the estimate as assumed.
-- `prior_key` names the settings an earlier result of this machine must share to serve as a prior for the remaining time. The monitor matches it against `results/MACHINE_ID/*.json` files of `kind: benchmark-run` (`benchmark.name`, `model_file.name`, a `results[]` entry's `runtime`, `thinking_mode`, `sampling.profile`) and uses their `generation_seconds / answered`. Leave it empty when there is no such result.
+- `prior_key` names the settings an earlier result of this machine must share to serve as a prior for the remaining time. The monitor matches it against `results/MACHINE_ID/*.json` files of `kind: benchmark-run` (`benchmark.name`, `model_file.name`, a `results[]` entry's `runtime`, `thinking_mode`, `sampling.profile`) and uses their `(generation_seconds + scoring_seconds) / answered`. Leave it empty when there is no such result.
 
 ### `events.jsonl`: what happened
 
@@ -69,7 +69,7 @@ One JSON object per line, appended, each with `t` and `type`. A line cut short b
 | `item_started` | `configuration`, `item` | The running item; its elapsed time counts from here. |
 | `item_phase` | `configuration`, `item`, `phase`, optional `done`, `total` | A phase of the running item. |
 | `item_retried` | `configuration`, `item`, `attempt`, `reason`, `wait_seconds` | One failed attempt, retried after the wait. |
-| `item_finished` | `configuration`, `item`, `seconds`, `metrics`, optional `from_journal` | The item has a result. `seconds` is the item's own work time, without retries and waits. |
+| `item_finished` | `configuration`, `item`, `seconds`, `metrics`, optional `from_journal` | The item has a result. `seconds` is the item's own work time, without retries and waits: for HumanEval+, generation and test execution. |
 | `item_failed` | `configuration`, `item`, `error`, `attempts` | The item kept failing; the session goes on. |
 | `runtime_unreachable` | `runtime`, `error`, `wait_seconds` | A Runtime did not answer; the harness retries. |
 | `rate_limited` | `configuration`, `seconds` | A wait caused by an API rate limit (Reference model runs). |

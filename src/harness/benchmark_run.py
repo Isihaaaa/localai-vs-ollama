@@ -65,7 +65,8 @@ from harness.sampling import SamplingProfile
 # 3: unparseable answers, and per-subject accuracy for Benchmarks with subjects (MMLU).
 # 4: the reasoning effort sent for the Thinking mode (#29).
 # 5: a machine-state summary (temperature, thermal throttling) from the Run monitor's samples (#27).
-RUN_SCHEMA_VERSION = 5
+# 6: the time spent scoring answers, ``performance.scoring_seconds`` (HumanEval+'s test execution, #6).
+RUN_SCHEMA_VERSION = 6
 
 # How the model sits on the machine. Every run so far loads it fully into VRAM.
 DEFAULT_HARDWARE_PROFILE = "vram"
@@ -187,6 +188,13 @@ class _Answered:
     attempts: int
     reasoned: bool | None
     """Whether the response carried reasoning; None in journals from before it was recorded."""
+    scoring_seconds: float | None = None
+    """Time spent scoring the answer (HumanEval+: running its tests); None in journals from before it was recorded."""
+
+    @property
+    def work_seconds(self) -> float:
+        """The Work item's own time: generating the answer, then scoring it."""
+        return round(self.generation_seconds + (self.scoring_seconds or 0.0), 3)
 
     @property
     def truncated(self) -> bool:
@@ -212,6 +220,7 @@ class _Answered:
             "finish_reason": self.finish_reason,
             "attempts": self.attempts,
             "reasoned": self.reasoned,
+            "scoring_seconds": self.scoring_seconds,
         }
 
 
@@ -258,6 +267,7 @@ def _from_record(record: dict[str, Any]) -> _Record:
         finish_reason=record.get("finish_reason"),
         attempts=attempts,
         reasoned=record.get("reasoned"),
+        scoring_seconds=record.get("scoring_seconds"),
     )
 
 
@@ -558,13 +568,15 @@ def _report(
         "prompt_tokens": outcome.prompt_tokens,
         "completion_tokens": outcome.completion_tokens,
         "attempts": outcome.attempts,
+        # The item's seconds include scoring; tok/s is over generation time alone.
+        "generation_seconds": outcome.generation_seconds,
     }
     if item_cost is not None and outcome.prompt_tokens is not None and outcome.completion_tokens is not None:
         metrics["cost_usd"] = item_cost(outcome.prompt_tokens, outcome.completion_tokens)
     session.item_finished(
         outcome.runtime,
         str(outcome.index),
-        seconds=outcome.generation_seconds,
+        seconds=outcome.work_seconds,
         metrics=metrics,
         from_journal=from_journal,
     )
@@ -624,7 +636,9 @@ def _ask(
         return failed
 
     phase(True)
+    scoring_started = clock()
     scored = score_response(response, problem)
+    scoring_seconds = clock() - scoring_started
     _write_atomically(run_dir / runtime.name / f"{problem.index}.json", scored.raw_bytes)
     usage = response.get("usage") or {}
     answered = _Answered(
@@ -639,6 +653,7 @@ def _ask(
         finish_reason=response["choices"][0].get("finish_reason"),
         attempts=retrying.attempts,
         reasoned=has_reasoning(response),
+        scoring_seconds=round(scoring_seconds, 3),
     )
     journal.append(answered)
     return answered
@@ -874,14 +889,17 @@ def _by_subject(
 
 
 def _performance(answered: Sequence[_Answered], load_seconds: float | None) -> dict[str, Any]:
-    """Totals over the answered questions; throughput is total completion tokens over total wall time."""
+    """Totals over the answered questions; throughput is total completion tokens over total generation time."""
     generation_seconds = sum(o.generation_seconds for o in answered)
+    scoring_seconds = sum(o.scoring_seconds or 0.0 for o in answered)
     counted = [o for o in answered if o.completion_tokens is not None]
     completion_tokens = sum(o.completion_tokens or 0 for o in counted) if counted else None
     counted_seconds = sum(o.generation_seconds for o in counted)
     return {
         "load_seconds": load_seconds,
         "generation_seconds": round(generation_seconds, 3),
+        # Scoring time on top of generation, e.g. HumanEval+'s tests; the Run monitor counts both per item.
+        "scoring_seconds": round(scoring_seconds, 3),
         "prompt_tokens": sum(o.prompt_tokens or 0 for o in answered) if counted else None,
         "completion_tokens": completion_tokens,
         "tokens_per_second": tokens_per_second(completion_tokens, counted_seconds),

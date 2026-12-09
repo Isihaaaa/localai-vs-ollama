@@ -14,17 +14,24 @@ from test_session_contract import contract_run, of_type
 
 
 class FakeSandbox:
-    """Passes a program whose function returns ``2 * i``; ``hangs`` and ``down`` play a timeout and a lost Docker."""
+    """Passes a program whose function returns ``2 * i``; ``hangs`` and ``down`` play a timeout and a lost Docker.
 
-    def __init__(self) -> None:
+    With a ``clock`` (the fake Runtimes' clock) every program takes ``seconds``.
+    """
+
+    def __init__(self, clock: FakeRuntimes | None = None, seconds: float = 3.0) -> None:
         self.hangs: set[int] = set()
         self.down = False
         self.runs = 0
+        self._clock = clock
+        self._seconds = seconds
 
     def run(self, program: str) -> Verdict:
         if self.down:
             raise SandboxUnavailable("Docker is not running.")
         self.runs += 1
+        if self._clock is not None:
+            self._clock.seconds += self._seconds
         index = int(program.split("def f", 1)[1].split("(", 1)[0])
         if index in self.hangs:
             return Verdict("timeout")
@@ -122,3 +129,15 @@ def test_a_lost_sandbox_stops_the_run_and_the_same_command_resumes_it(tmp_path: 
     path = humaneval_run(fake, tmp_path, sandbox)
 
     assert by_runtime(json.loads(path.read_text(encoding="utf-8")))["ollama"]["accuracy"] == 1.0
+
+
+def test_an_items_time_includes_its_test_execution_but_its_generation_time_is_kept_apart(tmp_path: Path) -> None:
+    fake = solutions(FakeRuntimes())  # every answer takes 1 s
+    path = humaneval_run(fake, tmp_path, FakeSandbox(clock=fake, seconds=3.0))
+
+    finished = of_type(tmp_path, "item_finished")
+    assert {e["seconds"] for e in finished} == {4.0}
+    assert {e["metrics"]["generation_seconds"] for e in finished} == {1.0}
+    performance = by_runtime(json.loads(path.read_text(encoding="utf-8")))["localai"]["performance"]
+    assert performance["generation_seconds"] == 5.0
+    assert performance["scoring_seconds"] == 15.0
