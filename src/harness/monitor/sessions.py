@@ -409,6 +409,7 @@ class _View:
             "stop_reason": self.stop_reason,
             "stop_detail": self.stop_detail,
             "resume_command": self.plan.get("command") if self.state == INTERRUPTED else None,
+            "resumable": self.plan.get("resumable", True),
             "created_at": self.plan.get("created_at"),
             "last_activity": self.last_activity.isoformat(),
             "progress": self._progress(),

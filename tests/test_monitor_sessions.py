@@ -365,3 +365,19 @@ def test_the_detail_carries_the_event_log_newest_first(tmp_path: Path) -> None:
     assert full["log"][-1]["text"] == "Session started"
     assert {"t", "text", "warn"} <= set(full["log"][0])
     assert not any(e["text"].endswith(" started") and "#" in e["text"] for e in full["log"])
+
+
+def test_work_that_is_not_resumed_says_its_command_starts_it_again(tmp_path: Path) -> None:
+    clock = Clock(START)
+    MeasurementSession.start(
+        tmp_path / "runs" / MACHINE_ID / "speed-1" / "session",
+        session_id="speed-1", kind="speed", title="speed", command="uv run harness speed",
+        machine_id=MACHINE_ID, configurations=[], resumable=False, wall_clock=clock,
+    )
+    clock.tick(60)
+
+    [summary] = store(tmp_path, clock).summaries()
+
+    assert summary["state"] == "interrupted"
+    assert summary["resumable"] is False
+    assert summary["resume_command"] == "uv run harness speed"

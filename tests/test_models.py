@@ -35,3 +35,12 @@ def test_all_profiles_of_a_model_agree_on_the_settings_its_runtime_configs_pin(m
     profiles = model.profiles.values()
     pinned = {(p.top_k, p.min_p, p.repeat_penalty) for p in profiles}
     assert len(pinned) == 1
+
+
+def test_the_quantization_comes_from_the_gguf_name_unless_it_is_recorded() -> None:
+    from harness.model_file import ModelFile
+
+    assert ModelFile("Qwen3.5-9B-Q4_K_M.gguf", None).quantization_label() == "Q4_K_M"
+    assert ModelFile("gpt-oss-20b-MXFP4.gguf", None).quantization_label() == "MXFP4"
+    assert ModelFile("RedHatAI/model", None, quantization="W4A16").quantization_label() == "W4A16"
+    assert ModelFile("model.bin", None).quantization_label() is None

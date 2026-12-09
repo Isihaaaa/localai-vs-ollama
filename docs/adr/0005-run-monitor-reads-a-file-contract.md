@@ -4,7 +4,7 @@ Long runs (a night for `standard`, several nights for `full`) need a view of whe
 
 We chose this over a monitor built into the harness, or a harness that serves its own status endpoint, because:
 
-- **A run must never depend on its viewer.** Starting, stopping or crashing a monitor cannot affect a run, and any number of monitors (a browser, a phone over `--lan`, a terminal) can watch at once. The harness writes nothing differently whether anyone watches.
+- **A Measurement session must never depend on its viewer.** Starting, stopping or crashing a monitor cannot affect a run, and any number of monitors (a browser, a phone over `--lan`, a terminal) can watch at once. The harness writes nothing differently whether anyone watches.
 - **Past and interrupted sessions look the same as running ones.** The files outlive the process, so the monitor shows a session killed at 3 a.m. with its stop reason and the command that resumes it, which a status endpoint of a dead process cannot.
 - **Every kind of work speaks the same contract.** GSM8K, MMLU, Reference results, speed measurements and the feature matrix write it now; HumanEval, verification and CPU-only runs, and Agent trials write the same files later and show up without changes to the monitor.
 

@@ -45,7 +45,8 @@ def stop_reason(summary: dict[str, Any]) -> str:
 def stop_line(summary: dict[str, Any]) -> str:
     if summary["state"] != "interrupted":
         return ""
-    return f"{stop_reason(summary)}\nResume with: {summary.get('resume_command')}"
+    verb = "Resume with" if summary.get("resumable", True) else "Start again with"
+    return f"{stop_reason(summary)}\n{verb}: {summary.get('resume_command')}"
 
 
 def bar(fraction: float, width: int, colour: str = "magenta") -> str:
@@ -157,8 +158,11 @@ def header_markup(d: dict[str, Any]) -> str:
     line = f"[grey62]session[/] [b]{escape(d['title'])}[/]{item}   [{style}]● {escape(state)}[/]"
     if d["state"] == "interrupted":
         line = (
-            f"[black on yellow] Interrupted [/]  resume: [b]{escape(str(d.get('resume_command')))}[/]"
-            "  [grey62](the run id stays the same)[/]\n" + line
+            f"[black on yellow] Interrupted [/]  {'resume' if d.get('resumable', True) else 'start again'}: "
+            f"[b]{escape(str(d.get('resume_command')))}[/]"
+            + ("  [grey62](the run id stays the same)[/]" if d.get("resumable", True) else "")
+            + "\n"
+            + line
         )
     return line
 

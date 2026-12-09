@@ -37,7 +37,6 @@ from harness.measurement_session import (
     PlannedConfiguration,
     SESSION_DIR,
     no_machine_state,
-    quantization,
     utc_now,
 )
 from harness.model_file import ModelFile
@@ -448,7 +447,7 @@ def _start_session(
                 "model": comparison.model,
                 "model_file": comparison.model_file.name,
                 "model_file_sha256": comparison.model_file.sha256,
-                "quantization": quantization(comparison.model_file.name),
+                "quantization": comparison.model_file.quantization_label(),
                 "runtime": runtime.name,
                 "hardware_profile": hardware_profile,
                 "thinking_mode": comparison.thinking_mode.value,

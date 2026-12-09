@@ -362,7 +362,7 @@ def _skeleton(args: argparse.Namespace) -> int:
 
 
 def _resume_command(argv: Sequence[str]) -> str:
-    """The exact command that resumes this run, shown by the Run monitor for an interrupted session."""
+    """The exact command that resumes this Measurement session, shown by the Run monitor when it is interrupted."""
     return shlex.join(["uv", "run", "harness", *argv])
 
 
@@ -554,6 +554,7 @@ def _one_shot_session(
         command=_resume_command(argv),
         machine_id=machine.machine_id,
         configurations=configurations,
+        resumable=False,
         warn=_print_progress,
     )
 

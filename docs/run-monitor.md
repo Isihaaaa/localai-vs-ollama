@@ -26,6 +26,7 @@ Written once, when the session first starts, and never replaced: a monitor may h
   "kind": "gsm8k",
   "title": "gsm8k qwen3.5-9b, Thinking mode on, vendor, subset-200",
   "command": "uv run harness gsm8k --subset 200 --runtime localai",
+  "resumable": true,
   "machine_id": "nvidia-geforce-rtx-3080-laptop-gpu-3908f7de",
   "created_at": "2026-12-12T22:00:00+00:00",
   "configurations": [
@@ -51,7 +52,7 @@ Written once, when the session first starts, and never replaced: a monitor may h
 }
 ```
 
-- `command` is the exact command that resumes the session; the monitor shows it for an interrupted session.
+- `command` is the exact command that resumes the session; the monitor shows it for an interrupted session. `resumable` is `false` for work that is not resumed (`speed`, `features`): there the command starts the work again, and the monitor says so.
 - `settings` is shown as it is: the names above are shown with labels, any other key as it is. The Runtime version is not known when the plan is written; it comes with the `configuration_started` event.
 - `item_estimate_seconds` is the kind of work's rough per-item duration (an Agent task ≤ 30 min). The monitor uses it only while nothing better is known, and marks the estimate as assumed.
 - `prior_key` names the settings an earlier result of this machine must share to serve as a prior for the remaining time. The monitor matches it against `results/MACHINE_ID/*.json` files of `kind: benchmark-run` (`benchmark.name`, `model_file.name`, a `results[]` entry's `runtime`, `thinking_mode`, `sampling.profile`) and uses their `generation_seconds / answered`. Leave it empty when there is no such result.

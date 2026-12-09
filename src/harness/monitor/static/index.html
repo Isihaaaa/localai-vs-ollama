@@ -158,7 +158,7 @@ function sessionsTable(sessions, currentId) {
       <td><b>${esc(s.title)}</b><div class="mute" style="font-size:13px">${esc(s.id)} · started ${esc(new Date(s.created_at).toLocaleString())}</div></td>
       <td>${pill(s)}${s.state === "interrupted" ? `<div class="mute" style="font-size:13px">${esc(stopText(s))}</div>` : ""}</td>
       <td class="r num">${s.progress.done} / ${s.progress.total}<div class="bar" style="height:6px;min-width:90px"><i style="width:${s.progress.total ? 100 * s.progress.done / s.progress.total : 0}%"></i></div></td>
-      <td>${s.state === "interrupted" ? `Resume: <code>${esc(s.resume_command)}</code>`
+      <td>${s.state === "interrupted" ? `${s.resumable ? "Resume" : "Start again"}: <code>${esc(s.resume_command)}</code>`
           : s.state === "running" ? (s.id === currentId ? "open" : `<span class="mute">${esc(s.eta ? s.eta.text : "")}</span>`)
           : `<span class="mute">done</span>`}</td></tr>`).join("")}
     </tbody></table></div></div>`;
@@ -371,7 +371,7 @@ function renderDetail(d) {
     focus && d.running ? `<span class="sep">›</span><b>${esc(focus.id)}</b><span class="sep">›</span><span>Work item <b class="num">${esc(d.running.item)}</b> (${d.running.position} / ${d.running.total})</span>` : ""}`;
   document.getElementById("pill").innerHTML = pill(d);
   const banner = d.state === "interrupted" ? `<div class="int-banner"><b>Interrupted: ${esc(stopText(d))}.</b>
-    The run id stays the same and the journal is only extended. Resume with:<br><code>${esc(d.resume_command)}</code></div>` : "";
+    ${d.resumable ? "The run id stays the same and the journal is only extended. Resume with:" : "This kind of work is not resumed; start it again with:"}<br><code>${esc(d.resume_command)}</code></div>` : "";
   app.innerHTML = `${banner}${etaCard(d)}<div class="gA">${planCard(d)}${nowCard(d, focus)}${machineCard(d)}</div>`;
 
   const speed = document.getElementById("speed-charts");

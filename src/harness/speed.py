@@ -33,7 +33,7 @@ from datetime import datetime
 from typing import Any
 
 from harness.machine import MachineDescription
-from harness.measurement_session import MeasurementSession, PlannedConfiguration, quantization
+from harness.measurement_session import MeasurementSession, PlannedConfiguration
 from harness.model_file import ModelFile
 from harness.results import machine_field, stamp
 from harness.runtimes import CONTEXT_WINDOW, Runtime, RuntimeRequestFailed, ThinkingMode
@@ -248,7 +248,7 @@ def plan(
                 "model": model,
                 "model_file": model_file.name,
                 "model_file_sha256": model_file.sha256,
-                "quantization": quantization(model_file.name),
+                "quantization": model_file.quantization_label(),
                 "runtime": runtime.name,
                 "thinking_mode": ThinkingMode.OFF.value,
                 "sampling_profile": SAMPLING.name,

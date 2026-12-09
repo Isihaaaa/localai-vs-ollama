@@ -14,9 +14,9 @@ is reported once through ``warn`` and otherwise ignored.
 """
 
 import json
-import re
 import statistics
 import threading
+import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -50,11 +50,6 @@ def no_machine_state() -> dict[str, Any]:
     """A sampler with nothing to report: the samples still serve as the heartbeat."""
     return {}
 
-
-def quantization(model_file: str) -> str | None:
-    """The Quantization a GGUF file name states, e.g. ``Q4_K_M`` or ``MXFP4``."""
-    match = re.search(r"[-_.]((?:I?Q\d[A-Z0-9_]*)|MXFP4|BF16|F16|F32)\.gguf$", model_file, re.IGNORECASE)
-    return match.group(1) if match else None
 
 
 @dataclass(frozen=True)
@@ -126,10 +121,15 @@ class MeasurementSession:
         command: str,
         machine_id: str,
         configurations: Sequence[PlannedConfiguration],
+        resumable: bool = True,
         wall_clock: Callable[[], datetime] = utc_now,
         warn: Callable[[str], None] = lambda line: None,
     ) -> "MeasurementSession":
-        """Open the session, writing its Run plan if this is its first start."""
+        """Open the session, writing its Run plan if this is its first start.
+
+        ``resumable`` says whether ``command`` continues the session where it stopped, or starts
+        the work again from the beginning (``speed``, ``features``).
+        """
         session = cls(directory, wall_clock=wall_clock, warn=warn)
         plan_path = directory / PLAN_FILE
         if not plan_path.exists():
@@ -139,6 +139,7 @@ class MeasurementSession:
                 "kind": kind,
                 "title": title,
                 "command": command,
+                "resumable": resumable,
                 "machine_id": machine_id,
                 "created_at": wall_clock().isoformat(),
                 "configurations": [c.to_dict() for c in configurations],
@@ -184,7 +185,10 @@ class MeasurementSession:
         stop = threading.Event()
 
         def beat() -> None:
-            while not stop.wait(interval):
+            # Keep to the interval even when a sample itself takes time (nvidia-smi can take a second).
+            due = time.monotonic() + interval
+            while not stop.wait(max(0.0, due - time.monotonic())):
+                due += interval
                 self.sample(sampler)
 
         thread = threading.Thread(target=beat, name="measurement-session-heartbeat", daemon=True)
