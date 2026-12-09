@@ -1,17 +1,19 @@
-"""Command line entry point: ``uv run harness doctor`` / ``skeleton`` / ``gsm8k`` / ``mmlu`` / ``reference`` / ``features`` / ``speed`` / ``charts`` / ``offline-check`` / ``watch``."""
+"""Command line entry point: ``uv run harness doctor`` / ``skeleton`` / ``gsm8k`` / ``mmlu`` / ``humaneval-python`` / ``reference`` / ``features`` / ``speed`` / ``charts`` / ``offline-check`` / ``watch``."""
 
 import argparse
 import shlex
 import sys
 import time
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+import json
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import httpx
 
-from harness import gsm8k, mmlu
+from harness import gsm8k, humaneval, mmlu
 from harness.benchmark import BenchmarkQuestion
 from harness.benchmark_run import RunInterrupted, run_benchmark
 from harness.doctor import format_checklist, run_checks
@@ -31,6 +33,7 @@ from harness.runtimes import (
 from harness.models import CORE_MODEL, MODELS, Model
 from harness.results import stamp
 from harness.sampling import VENDOR
+from harness.sandbox import DockerSandbox
 from harness.selection import select_problems
 from harness.skeleton import run_skeleton
 
@@ -51,10 +54,21 @@ class _Benchmark:
     load: Callable[[Path, list[int]], Sequence[BenchmarkQuestion]]
     item_estimate_seconds: dict[ThinkingMode, float]
     """Rough seconds per question for the Run monitor until this machine has measured some."""
+    metric: str = "accuracy"
+    """What a Runtime's ``accuracy`` in the result file means for this Benchmark."""
+    prepare: Callable[[], None] = lambda: None
+    """Readies what scoring needs before the run starts, e.g. the code sandbox's image."""
+    scoring_phase: str | None = None
+    """Scoring as a phase of each Work item, when it takes time of its own."""
+    settings: Mapping[str, Any] = field(default_factory=dict)
+    """Added to every Run configuration's settings in the Run plan."""
 
     def test_split(self) -> Path:
         return self.ensure_split(REPO_ROOT / "data" / self.name / "test.jsonl")
 
+
+# One fresh container per HumanEval+ solution (#6).
+SANDBOX = DockerSandbox()
 
 BENCHMARKS = {
     b.name: b
@@ -75,6 +89,19 @@ BENCHMARKS = {
             mmlu.count_questions,
             mmlu.load_questions,
             {ThinkingMode.ON: 90.0, ThinkingMode.OFF: 20.0},
+        ),
+        # A guess until measured: a function's worth of code, plus a few seconds of tests.
+        _Benchmark(
+            humaneval.NAME,
+            "HumanEval+ (Python)",
+            humaneval.ensure_test_split,
+            humaneval.count_problems,
+            lambda path, indices: humaneval.load_problems(path, indices, SANDBOX),
+            {ThinkingMode.ON: 120.0, ThinkingMode.OFF: 25.0},
+            metric="pass@1",
+            prepare=lambda: SANDBOX.ensure_image(REPO_ROOT / "docker" / "humaneval-sandbox"),
+            scoring_phase="test execution",
+            settings={"metric": "pass@1", "sandbox": SANDBOX.describe()},
         ),
     ]
 }
@@ -386,6 +413,7 @@ def _run(benchmark: _Benchmark, args: argparse.Namespace, argv: Sequence[str]) -
             print(f"error: {error}", file=sys.stderr)
             return 2
         try:
+            benchmark.prepare()
             _wait_until_ready(runtimes, model, args.wait)
             path = run_benchmark(
                 runtimes=runtimes,
@@ -406,6 +434,8 @@ def _run(benchmark: _Benchmark, args: argparse.Namespace, argv: Sequence[str]) -
                 sample_machine=machine_sampler(LocalHost()),
                 request_timeout_seconds=REQUEST_TIMEOUT_S,
                 item_estimate_seconds=benchmark.item_estimate_seconds[thinking_mode],
+                extra_settings=benchmark.settings,
+                scoring_phase=benchmark.scoring_phase,
             )
         except (RuntimeUnavailable, RuntimeRequestFailed, RunInterrupted) as error:
             print(f"error: {error}", file=sys.stderr)
@@ -414,8 +444,16 @@ def _run(benchmark: _Benchmark, args: argparse.Namespace, argv: Sequence[str]) -
             print("Interrupted. Run the same command again to continue where it stopped.", file=sys.stderr)
             return 130
 
+    _print_scores(benchmark, path)
     print(f"Result written to {path.relative_to(REPO_ROOT)}")
     return 0
+
+
+def _print_scores(benchmark: _Benchmark, path: Path) -> None:
+    """Each Run configuration's score, under the name the Benchmark gives it (pass@1 for HumanEval+)."""
+    result = json.loads(path.read_text(encoding="utf-8"))
+    for entry in result["results"]:
+        print(f"{entry['runtime']}: {benchmark.metric} {entry['accuracy']}")
 
 
 def _reference(args: argparse.Namespace, argv: Sequence[str]) -> int:
@@ -464,6 +502,7 @@ def _reference(args: argparse.Namespace, argv: Sequence[str]) -> int:
     reference = ClaudeReference(client, model)
     machine = describe_machine(LocalHost(), machine_id=RESULTS_DIR)
     try:
+        benchmark.prepare()
         path = run_benchmark(
             runtimes=[reference],
             model=model.id,
@@ -485,7 +524,8 @@ def _reference(args: argparse.Namespace, argv: Sequence[str]) -> int:
             item_estimate_seconds=benchmark.item_estimate_seconds[thinking_mode],
             hardware_profile="api",
             item_cost=model.cost_usd,
-            extra_settings=session_settings(model),
+            extra_settings={**benchmark.settings, **session_settings(model)},
+            scoring_phase=benchmark.scoring_phase,
         )
     except (RuntimeUnavailable, RuntimeRequestFailed, RunInterrupted) as error:
         print(f"error: {error}", file=sys.stderr)
@@ -493,6 +533,7 @@ def _reference(args: argparse.Namespace, argv: Sequence[str]) -> int:
     except KeyboardInterrupt:
         print("Interrupted. Run the same command again to continue where it stopped.", file=sys.stderr)
         return 130
+    _print_scores(benchmark, path)
     print(f"Result written to {path.relative_to(REPO_ROOT)}")
     return 0
 
