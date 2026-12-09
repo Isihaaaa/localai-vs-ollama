@@ -201,7 +201,12 @@ def test_a_resumed_session_asks_its_failed_items_again(tmp_path: Path) -> None:
     assert store(tmp_path, clock).summaries()[0]["progress"]["done"] == 0
 
 
-def write_result(tmp_path: Path, runtime: str, answered: int, generation_seconds: float) -> None:
+def write_result(
+    tmp_path: Path, runtime: str, answered: int, generation_seconds: float, scoring_seconds: float | None = None
+) -> None:
+    performance = {"generation_seconds": generation_seconds}
+    if scoring_seconds is not None:
+        performance["scoring_seconds"] = scoring_seconds
     result: dict[str, Any] = {
         "kind": "benchmark-run",
         "benchmark": {"name": "gsm8k"},
@@ -209,7 +214,7 @@ def write_result(tmp_path: Path, runtime: str, answered: int, generation_seconds
         "thinking_mode": "on",
         "sampling": {"profile": "vendor"},
         "results": [
-            {"runtime": runtime, "answered": answered, "performance": {"generation_seconds": generation_seconds}}
+            {"runtime": runtime, "answered": answered, "performance": performance}
         ],
     }
     folder = tmp_path / "results" / MACHINE_ID
@@ -261,6 +266,34 @@ def test_the_remaining_time_uses_this_machines_earlier_results_as_a_prior(tmp_pa
     assert detail["eta"]["assumed"] is True
     assert "assumed" in detail["eta"]["text"]
     assert detail["eta"]["low_seconds"] == round(100 * 75 + 100 * 30)
+
+
+def test_the_prior_counts_scoring_time_too(tmp_path: Path) -> None:
+    clock = Clock(START)
+    write_result(tmp_path, "localai", answered=50, generation_seconds=4000, scoring_seconds=1000)
+    gsm8k_session(tmp_path, clock).sample(lambda: {})
+
+    detail = store(tmp_path, clock).detail("gsm8k-x")
+
+    assert detail is not None
+    assert detail["configurations"][0]["item_band"]["low"] == 75.0  # 100 s per item, as with no scoring
+
+
+def test_tokens_per_second_counts_only_generation_time_when_an_item_also_runs_tests(tmp_path: Path) -> None:
+    clock = Clock(START)
+    session = gsm8k_session(tmp_path, clock)
+    session.item_finished(
+        "localai", "0", seconds=4.0, metrics={"completion_tokens": 100, "generation_seconds": 1.0}
+    )
+    session.item_finished("localai", "1", seconds=2.0, metrics={"completion_tokens": 100})
+    session.sample(lambda: {})
+
+    detail = store(tmp_path, clock).detail("gsm8k-x")
+
+    assert detail is not None
+    assert [i["tokens_per_second"] for i in detail["speed"]["items"]] == [100.0, 50.0]
+    assert detail["speed"]["per_configuration"]["localai"]["tokens_per_second"] == round(200 / 3, 2)
+    assert detail["speed"]["per_configuration"]["localai"]["median_item_seconds"] == 3.0
 
 
 def test_measured_items_take_over_from_the_prior(tmp_path: Path) -> None:

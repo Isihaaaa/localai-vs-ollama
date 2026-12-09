@@ -225,9 +225,18 @@ class _Priors:
                 continue
             for entry in result.get("results", []):
                 if entry.get("runtime") == key.get("runtime") and entry.get("answered"):
-                    seconds += entry.get("performance", {}).get("generation_seconds") or 0.0
+                    performance = entry.get("performance", {})
+                    seconds += (performance.get("generation_seconds") or 0.0) + (performance.get("scoring_seconds") or 0.0)
                     items += entry["answered"]
         return seconds / items if items and seconds else None
+
+
+def _generation_seconds(event: dict[str, Any]) -> float | None:
+    """The time an item spent generating: its ``generation_seconds`` metric when it also
+    did other work (HumanEval+ runs tests), else its whole ``seconds``."""
+    generating = (event.get("metrics") or {}).get("generation_seconds")
+    value = generating if generating is not None else event.get("seconds")
+    return float(value) if value else None
 
 
 def _matches(result: dict[str, Any], key: dict[str, Any]) -> bool:
@@ -503,13 +512,14 @@ class _View:
             for event in c.finished.values():
                 seconds = event.get("seconds")
                 tokens = (event.get("metrics") or {}).get("completion_tokens")
+                generating = _generation_seconds(event)
                 items.append(
                     {
                         "t": _time(event["t"]).timestamp(),
                         "configuration": c.id,
                         "item": event.get("item"),
                         "seconds": seconds,
-                        "tokens_per_second": round(tokens / seconds, 2) if tokens and seconds else None,
+                        "tokens_per_second": round(tokens / generating, 2) if tokens and generating else None,
                         "from_journal": bool(event.get("from_journal")),
                     }
                 )
@@ -517,9 +527,9 @@ class _View:
         per_configuration = {}
         for c in self.configurations.values():
             timed = [
-                (float(e["metrics"]["completion_tokens"]), float(e["seconds"]))
+                (float(e["metrics"]["completion_tokens"]), generating)
                 for e in c.finished.values()
-                if (e.get("metrics") or {}).get("completion_tokens") and e.get("seconds")
+                if (e.get("metrics") or {}).get("completion_tokens") and (generating := _generation_seconds(e))
             ]
             tokens = sum(t for t, _ in timed)
             seconds = sum(s for _, s in timed)

@@ -65,7 +65,8 @@ from harness.sampling import SamplingProfile
 # 3: unparseable answers, and per-subject accuracy for Benchmarks with subjects (MMLU).
 # 4: the reasoning effort sent for the Thinking mode (#29).
 # 5: a machine-state summary (temperature, thermal throttling) from the Run monitor's samples (#27).
-RUN_SCHEMA_VERSION = 5
+# 6: the time spent scoring answers, ``performance.scoring_seconds`` (HumanEval+'s test execution, #6).
+RUN_SCHEMA_VERSION = 6
 
 # How the model sits on the machine. Every run so far loads it fully into VRAM.
 DEFAULT_HARDWARE_PROFILE = "vram"
@@ -187,6 +188,13 @@ class _Answered:
     attempts: int
     reasoned: bool | None
     """Whether the response carried reasoning; None in journals from before it was recorded."""
+    scoring_seconds: float | None = None
+    """Time spent scoring the answer (HumanEval+: running its tests); None in journals from before it was recorded."""
+
+    @property
+    def work_seconds(self) -> float:
+        """The Work item's own time: generating the answer, then scoring it."""
+        return round(self.generation_seconds + (self.scoring_seconds or 0.0), 3)
 
     @property
     def truncated(self) -> bool:
@@ -212,6 +220,7 @@ class _Answered:
             "finish_reason": self.finish_reason,
             "attempts": self.attempts,
             "reasoned": self.reasoned,
+            "scoring_seconds": self.scoring_seconds,
         }
 
 
@@ -258,6 +267,7 @@ def _from_record(record: dict[str, Any]) -> _Record:
         finish_reason=record.get("finish_reason"),
         attempts=attempts,
         reasoned=record.get("reasoned"),
+        scoring_seconds=record.get("scoring_seconds"),
     )
 
 
@@ -289,6 +299,7 @@ def run_benchmark(
     hardware_profile: str = DEFAULT_HARDWARE_PROFILE,
     item_cost: ItemCost | None = None,
     extra_settings: Mapping[str, Any] | None = None,
+    scoring_phase: str | None = None,
 ) -> Path:
     """Ask every Runtime every problem, resuming a previous attempt if there is one.
 
@@ -314,6 +325,9 @@ def run_benchmark(
     answer from its prompt and completion tokens (Reference model runs), and
     each Work item then reports it as its ``cost_usd`` metric. ``extra_settings``
     are added to every Run configuration's settings in the Run plan.
+    ``scoring_phase`` names scoring as a phase of each Work item when it takes
+    time of its own (HumanEval+: ``test execution``); the item then reports the
+    phases ``generation`` and ``scoring_phase`` to the Run monitor.
     """
     comparison = RuntimeComparison(
         model,
@@ -353,7 +367,7 @@ def run_benchmark(
         retrying.on_retry = _retry_reporter(session)
 
     with session.running(sample_machine, heartbeat_seconds, lost=(RunInterrupted,)) if session else _nothing():
-        _ask_all(comparison, run_dir, manifest, journal, retrying, clock, progress, session, report)
+        _ask_all(comparison, run_dir, manifest, journal, retrying, clock, progress, session, report, scoring_phase)
 
     result = _result(comparison, selection, manifest, journal, machine, run_dir)
     if session:
@@ -378,6 +392,7 @@ def _ask_all(
     progress: Callable[[str], None],
     session: MeasurementSession | None,
     report: "_Report | None" = None,
+    scoring_phase: str | None = None,
 ) -> None:
     """Ask every Runtime every question it has no answer to yet, one Runtime after the other."""
     problems, model = comparison.problems, comparison.model
@@ -404,9 +419,13 @@ def _ask_all(
             if session:
                 session.event("model_loaded", configuration=runtime.name, model=model, seconds=load.seconds)
             for position, problem in enumerate(pending, start=done + 1):
+                item = str(problem.index)
+                phase: _Phase = _no_phase
                 if session:
-                    session.event("item_started", configuration=runtime.name, item=str(problem.index))
-                outcome = _ask(configuration, problem, run_dir, journal, retrying, clock)
+                    session.event("item_started", configuration=runtime.name, item=item)
+                    if scoring_phase:
+                        phase = _phase_reporter(session, runtime.name, item, scoring_phase)
+                outcome = _ask(configuration, problem, run_dir, journal, retrying, clock, phase)
                 if report:
                     report(outcome)
                 progress(f"{runtime.name} {position}/{len(problems)} #{problem.index}: {_describe(outcome)}")
@@ -423,6 +442,22 @@ def _ask_all(
 @contextmanager
 def _nothing() -> Iterator[None]:
     yield
+
+
+_Phase = Callable[[bool], None]
+"""Told when a Work item starts generating (False) and then scoring (True)."""
+
+
+def _no_phase(scoring: bool) -> None:
+    pass
+
+
+def _phase_reporter(session: MeasurementSession, configuration: str, item: str, scoring_phase: str) -> _Phase:
+    def phase(scoring: bool) -> None:
+        name = scoring_phase if scoring else "generation"
+        session.event("item_phase", configuration=configuration, item=item, phase=name)
+
+    return phase
 
 
 def _start_session(
@@ -533,13 +568,15 @@ def _report(
         "prompt_tokens": outcome.prompt_tokens,
         "completion_tokens": outcome.completion_tokens,
         "attempts": outcome.attempts,
+        # The item's seconds include scoring; tok/s is over generation time alone.
+        "generation_seconds": outcome.generation_seconds,
     }
     if item_cost is not None and outcome.prompt_tokens is not None and outcome.completion_tokens is not None:
         metrics["cost_usd"] = item_cost(outcome.prompt_tokens, outcome.completion_tokens)
     session.item_finished(
         outcome.runtime,
         str(outcome.index),
-        seconds=outcome.generation_seconds,
+        seconds=outcome.work_seconds,
         metrics=metrics,
         from_journal=from_journal,
     )
@@ -571,10 +608,16 @@ def _ask(
     journal: "_Journal",
     retrying: "_Retrying",
     clock: Callable[[], float],
+    phase: _Phase = _no_phase,
 ) -> _Outcome:
-    """Ask one question and journal its outcome, which is also returned."""
+    """Ask one question and journal its outcome, which is also returned.
+
+    Scoring may raise ``RuntimeUnavailable`` (HumanEval+'s sandbox lost): then
+    nothing is journaled, and the question is asked again when the run resumes.
+    """
     runtime, model = configuration.runtime, configuration.model
     prompt = problem.prompt()
+    phase(False)
 
     def timed_chat() -> tuple[dict[str, Any], float]:
         # Timed per attempt, so failed attempts and backoff waits do not count as generation time.
@@ -592,7 +635,10 @@ def _ask(
         journal.append(failed)
         return failed
 
+    phase(True)
+    scoring_started = clock()
     scored = score_response(response, problem)
+    scoring_seconds = clock() - scoring_started
     _write_atomically(run_dir / runtime.name / f"{problem.index}.json", scored.raw_bytes)
     usage = response.get("usage") or {}
     answered = _Answered(
@@ -607,6 +653,7 @@ def _ask(
         finish_reason=response["choices"][0].get("finish_reason"),
         attempts=retrying.attempts,
         reasoned=has_reasoning(response),
+        scoring_seconds=round(scoring_seconds, 3),
     )
     journal.append(answered)
     return answered
@@ -842,14 +889,17 @@ def _by_subject(
 
 
 def _performance(answered: Sequence[_Answered], load_seconds: float | None) -> dict[str, Any]:
-    """Totals over the answered questions; throughput is total completion tokens over total wall time."""
+    """Totals over the answered questions; throughput is total completion tokens over total generation time."""
     generation_seconds = sum(o.generation_seconds for o in answered)
+    scoring_seconds = sum(o.scoring_seconds or 0.0 for o in answered)
     counted = [o for o in answered if o.completion_tokens is not None]
     completion_tokens = sum(o.completion_tokens or 0 for o in counted) if counted else None
     counted_seconds = sum(o.generation_seconds for o in counted)
     return {
         "load_seconds": load_seconds,
         "generation_seconds": round(generation_seconds, 3),
+        # Scoring time on top of generation, e.g. HumanEval+'s tests; the Run monitor counts both per item.
+        "scoring_seconds": round(scoring_seconds, 3),
         "prompt_tokens": sum(o.prompt_tokens or 0 for o in answered) if counted else None,
         "completion_tokens": completion_tokens,
         "tokens_per_second": tokens_per_second(completion_tokens, counted_seconds),
