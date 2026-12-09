@@ -6,6 +6,7 @@ Runs a night's `uv run harness ...` commands one after another, unattended.
 Called by the night scripts (night-1.ps1, ...), not directly. It:
 - keeps the machine from sleeping until it ends (the screen may turn off);
 - starts Docker Desktop if needed, runs `docker compose up -d`, and waits until `harness doctor` passes;
+  with -Vllm it stops LocalAI and Ollama instead, starts vLLM alone and waits until it lists the Core model;
 - runs each command with its output in its own log file under runs/logs/<night>-<start time>/;
 - goes on with the next command when one fails;
 - with -StopAt, kills the running command at that time and skips the rest. The harness journals
@@ -16,6 +17,9 @@ param(
     [Parameter(Mandatory)][string[]]$Commands,
     # "HH:mm" (the next such time) or a date and time.
     [string]$StopAt,
+    # vLLM pre-allocates most of the VRAM, so it runs alone: LocalAI and Ollama are stopped first.
+    [switch]$Vllm,
+    [string]$VllmUrl = 'http://localhost:8000',
     [int]$ReadyTimeoutMinutes = 30
 )
 
@@ -62,6 +66,22 @@ function Wait-Docker {
     return $false
 }
 
+function Wait-Vllm {
+    $limit = (Get-Date).AddMinutes($ReadyTimeoutMinutes)
+    $upLog = Join-Path $logDir '00-vllm-up.log'
+    docker compose stop localai ollama *>> $upLog
+    docker compose --profile vllm up -d vllm *>> $upLog
+    # `harness doctor` checks LocalAI and Ollama only, so wait for vLLM to list the model instead.
+    while ($true) {
+        try {
+            $models = Invoke-RestMethod -Uri "$VllmUrl/v1/models" -TimeoutSec 10
+            if ($models.data.id -contains 'qwen3.5-9b') { return $true }
+        } catch { }
+        if ((Get-Date) -ge $limit -or (Test-PastDeadline)) { return $false }
+        Start-Sleep -Seconds 15
+    }
+}
+
 function Wait-Runtimes {
     $limit = (Get-Date).AddMinutes($ReadyTimeoutMinutes)
     $doctorLog = Join-Path $logDir '00-doctor.log'
@@ -106,6 +126,12 @@ try {
 
     if (-not (Wait-Docker)) {
         Write-NightLog "Docker did not come up within $ReadyTimeoutMinutes minutes; the commands will probably fail"
+    } elseif ($Vllm) {
+        if (Wait-Vllm) {
+            Write-NightLog "LocalAI and Ollama stopped; vLLM lists the model"
+        } else {
+            Write-NightLog "vLLM does not list the model after $ReadyTimeoutMinutes minutes (see 00-vllm-up.log); running the commands anyway"
+        }
     } elseif (-not (Wait-Runtimes)) {
         Write-NightLog "harness doctor still fails after $ReadyTimeoutMinutes minutes (see 00-doctor.log); running the commands anyway"
     } else {
