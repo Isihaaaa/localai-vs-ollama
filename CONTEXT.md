@@ -1,6 +1,6 @@
 # LocalAI vs Ollama
 
-Running generative AI on-premise with LocalAI and Ollama: comparing the two tools, and measuring how small open models perform against a cloud reference (Claude), both on public benchmarks and as the model behind a coding agent.
+Running generative AI on-premise with LocalAI and Ollama: comparing the two tools, and measuring how small open models perform against a cloud reference (Claude) on public benchmarks.
 
 ## Language
 
@@ -50,13 +50,7 @@ _Avoid_: checkpoint, weights file
 
 **Reference model** (HU: referenciamodell):
 A cloud-hosted Claude model that local Models are compared against.
-_Avoid_: Claude Code (that is the Coding agent), frontier model
-
-### Coding
-
-**Coding agent** (HU: kódoló ágens):
-A program that drives a model in a tool-using loop (reading/writing files, running commands) to complete a development task. In this project: Claude Code.
-_Avoid_: agent (alone), harness, "Claude" when the agent is meant
+_Avoid_: frontier model
 
 ### Measurement
 
@@ -82,10 +76,10 @@ _Avoid_: incomplete answer, timeout, failed question (that is a request that got
 
 **Subset** (HU: részhalmaz):
 A fixed selection of N problems from a Benchmark's split, the same on every machine, where a smaller Subset is always part of a larger one. A run's problem selection is labelled `full-split` (the whole split), `subset-N` (a Subset) or `range-a-b` (a contiguous range, which is not a Subset).
-_Avoid_: sample (that word belongs to Sample system), slice, `full` (that is a Run preset)
+_Avoid_: sample (alone), slice, `full` (that is a Run preset)
 
 **Run configuration** (HU: mérési konfiguráció):
-All fixed parameters of one run: Model file, Runtime (or Reference model), Hardware profile, Thinking mode, Sampling profile, Context window, and the Benchmark or Agent task.
+All fixed parameters of one run: Model file, Runtime (or Reference model), Hardware profile, Thinking mode, Sampling profile, Context window, and the Benchmark.
 _Avoid_: setup, run, settings
 
 **Runtime comparison** (HU: futtatókörnyezet-összehasonlítás):
@@ -93,28 +87,12 @@ One Benchmark with one Model file asked of every Runtime on one machine: one Run
 _Avoid_: benchmark run, comparison run
 
 **Run preset** (HU: mérési csomag):
-A named, predefined bundle of Run configurations a person starts with one command: `quick` (Core model, fixed subsets), `standard` (all Models of the Hardware tier, subsets) or `full` (full datasets, Agent trial included).
+A named, predefined bundle of Run configurations a person starts with one command: `quick` (Core model, fixed subsets), `standard` (all Models of the Hardware tier, subsets) or `full` (full datasets).
 _Avoid_: profile (that word belongs to Hardware profile), mode, suite
 
 **Reference results** (HU: referencia-eredmények):
 Results of the Reference model, measured once centrally and stored with the exact model version and date. Local runs are compared against them, with no API key needed.
 _Avoid_: baseline, Claude run
-
-**Agent trial** (HU: ágens-próba):
-Completing realistic development tasks on the Sample system with the Coding agent, once with the Reference model and once with local Models.
-_Avoid_: benchmark, demo
-
-**Agent task** (HU: ágens-feladat):
-A fixed-wording development task on the Sample system, with hidden acceptance tests, given to the Coding agent.
-_Avoid_: task (alone), ticket, test case
-
-**Cross-layer agent task** (HU: rétegen átívelő ágens-feladat):
-An Agent task that changes all three layers of the Sample system (backend and both clients).
-_Avoid_: full-stack task, end-to-end task
-
-**Sample system** (HU: mintarendszer):
-The locally co-running system built for Agent trials: a .NET Web API backend and two clients with identical functionality (Kotlin Android and React Native).
-_Avoid_: mini project, demo app, sample
 
 ### Watching runs
 
@@ -131,14 +109,8 @@ What a Measurement session will do, written when it first starts: every Run conf
 _Avoid_: queue, schedule
 
 **Work item** (HU: munkaelem):
-The smallest step of a Measurement session that is retried and resumed on its own: a question, a HumanEval problem, a speed sample, a feature check, or one repeat of an Agent task.
-_Avoid_: task (that is the Agent task's), step, job
-
-### Sample system domain
-
-**Todo item** (HU: teendő):
-The Sample system's main entity: a unit of work in a project, with status, due date and assignee.
-_Avoid_: task (that word belongs to measurement), todo
+The smallest step of a Measurement session that is retried and resumed on its own: a question, a HumanEval problem, a speed sample or a feature check.
+_Avoid_: task, step, job
 
 ## Relationships
 
@@ -146,8 +118,6 @@ _Avoid_: task (that word belongs to measurement), todo
 - The same **Model file** loads in both **Runtimes**. When comparing Runtimes the Model file is fixed and only the Runtime varies.
 - A **Run configuration** has exactly one **Runtime**; a **Runtime comparison** bundles one Run configuration per Runtime.
 - Both **Runtimes** typically use the same **Inference engine** (llama.cpp), so with the same Model file quality is identical and the difference lies in speed and operations.
-- The **Coding agent** is model-independent: the same Claude Code can be driven by the **Reference model** or by a local **Model file** served by a **Runtime**.
-- An **Agent trial** is a set of **Agent tasks**, each run under one **Run configuration**.
 - A **Measurement session** has a **Run plan** of one or more **Run configurations**, each with its ordered **Work items**. The **Run monitor** shows it from the files it writes.
 
 ## System overview
@@ -163,7 +133,6 @@ flowchart LR
     subgraph onprem["On-premise machine: works offline once the Model files are downloaded"]
         harness["Harness<br/>uv run harness …"]
         webui["Open WebUI<br/>chat demo"]
-        claudecode["Claude Code<br/>Coding agent"]:::planned
         subgraph runtimes["Runtimes, in Docker (native on macOS)"]
             localai["LocalAI :8080"]
             ollama["Ollama :11434"]
@@ -171,7 +140,6 @@ flowchart LR
         engine["llama.cpp<br/>Inference engine"]
         modelfile[("Model file<br/>GGUF, same for both")]
         gpu["GPU / RAM / CPU<br/>Hardware profile"]
-        sample["Sample system<br/>.NET + Kotlin Android + React Native"]:::planned
         results[("results/MACHINE_ID/")]
     end
 
@@ -187,10 +155,6 @@ flowchart LR
     harness -->|"OpenAI-compatible API"| ollama
     webui --> localai
     webui --> ollama
-    claudecode -.->|"ANTHROPIC_BASE_URL"| localai
-    claudecode -.->|"ANTHROPIC_BASE_URL"| ollama
-    claudecode -.->|"Reference model"| claude
-    claudecode -.->|"Agent tasks"| sample
     harness -.->|"Reference results, once, centrally"| claude
     localai --> engine
     ollama --> engine
@@ -296,37 +260,13 @@ flowchart TB
     classDef planned stroke-dasharray: 5 5
 ```
 
-### Agent trial (ADR-0002, planned)
-
-```mermaid
-flowchart LR
-    task["Agent task<br/>fixed prompt, 11 tasks"]
-    copy["Fresh working copy<br/>of the Sample system"]
-    cc["Claude Code<br/>claude -p, limit 30 min / 50 tool calls"]
-    subgraph backends["Run configurations"]
-        claude["Claude API<br/>Reference model"]
-        ol["Ollama"]
-        la["LocalAI"]
-    end
-    tests["Hidden acceptance tests"]
-    out[("pass / fail, time, cost<br/>3 repeats per configuration")]
-
-    task --> cc
-    copy --> cc
-    cc --> claude
-    cc --> ol
-    cc --> la
-    cc -->|"edits code"| copy
-    copy --> tests --> out
-```
-
 ### Layers of one request
 
 The same Model file goes through both Runtimes, so a difference in answers points at Runtime configuration (sampling defaults, chat template, Thinking mode handling), not at the Model.
 
 ```mermaid
 flowchart LR
-    caller["Caller<br/>Harness, Open WebUI or Claude Code"]
+    caller["Caller<br/>Harness or Open WebUI"]
     subgraph rt["Runtime"]
         la["LocalAI"]
         ol["Ollama"]
