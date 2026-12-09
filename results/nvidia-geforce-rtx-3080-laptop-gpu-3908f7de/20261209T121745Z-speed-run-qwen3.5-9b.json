@@ -1,0 +1,162 @@
+{
+  "schema_version": 1,
+  "kind": "speed-run",
+  "started_at": "2026-12-09T12:17:45.427573+00:00",
+  "model": "qwen3.5-9b",
+  "model_file": {
+    "name": "RedHatAI/Qwen3.5-9B-quantized.w4a16",
+    "sha256": null,
+    "revision": "bc9c6d5d9bf95c1072b4c245a861d24f3848b6ea",
+    "quantization": "W4A16, compressed-tensors"
+  },
+  "thinking_mode": "off",
+  "sampling": {
+    "profile": "greedy",
+    "temperature": 0.0,
+    "top_p": 1.0,
+    "presence_penalty": 0.0,
+    "top_k": 20,
+    "min_p": 0.0,
+    "repeat_penalty": 1.0,
+    "seed": 20261119
+  },
+  "context_window": 16384,
+  "max_tokens": 512,
+  "prompt": "Explain in plain prose, in about 400 words, how a household refrigerator keeps food cold: the refrigerant cycle, the compressor, the condenser and evaporator coils, and the thermostat.",
+  "samples_per_level": 3,
+  "machine": {
+    "machine_id": "nvidia-geforce-rtx-3080-laptop-gpu-3908f7de",
+    "os": "Windows 11 (10.0.26300)",
+    "cpu": "AMD Ryzen 9 5900HX with Radeon Graphics",
+    "memory_gb": 63,
+    "gpus": [
+      {
+        "name": "NVIDIA GeForce RTX 3080 Laptop GPU",
+        "vram_mb": 16384,
+        "driver": "591.44"
+      }
+    ],
+    "script_version": "0.1.0",
+    "script_commit": "89978e1",
+    "platform": "windows-nvidia",
+    "runtime_path": "docker",
+    "model_memory_gb": 16.0,
+    "hardware_tier": "M",
+    "runtime_versions": {
+      "vllm": "0.34.0"
+    }
+  },
+  "load_seconds": {
+    "vllm": {
+      "median": 0.13,
+      "min": 0.109,
+      "max": 0.404,
+      "samples": [
+        0.404,
+        0.13,
+        0.109
+      ]
+    }
+  },
+  "results": [
+    {
+      "runtime": "vllm",
+      "concurrency": 1,
+      "tokens_per_second": 39.08,
+      "tokens_per_second_spread": {
+        "median": 39.078,
+        "min": 38.984,
+        "max": 39.233
+      },
+      "tokens_per_second_samples": [
+        39.23,
+        38.98,
+        39.08
+      ],
+      "per_request_tokens_per_second": {
+        "median": 39.502,
+        "min": 39.501,
+        "max": 39.676
+      },
+      "ttft_seconds": {
+        "median": 0.142,
+        "min": 0.136,
+        "max": 0.167
+      },
+      "completion_tokens_per_request": {
+        "median": 500,
+        "min": 498,
+        "max": 502
+      },
+      "rounds": 3,
+      "vram_peak_mib": 13756,
+      "ram_mib": 3942
+    },
+    {
+      "runtime": "vllm",
+      "concurrency": 4,
+      "tokens_per_second": 141.45,
+      "tokens_per_second_spread": {
+        "median": 141.447,
+        "min": 137.449,
+        "max": 142.337
+      },
+      "tokens_per_second_samples": [
+        142.34,
+        141.45,
+        137.45
+      ],
+      "per_request_tokens_per_second": {
+        "median": 37.31,
+        "min": 36.718,
+        "max": 37.959
+      },
+      "ttft_seconds": {
+        "median": 0.427,
+        "min": 0.28,
+        "max": 0.476
+      },
+      "completion_tokens_per_request": {
+        "median": 500.5,
+        "min": 468,
+        "max": 512
+      },
+      "rounds": 3,
+      "vram_peak_mib": 13776,
+      "ram_mib": 3951
+    },
+    {
+      "runtime": "vllm",
+      "concurrency": 8,
+      "tokens_per_second": 266.58,
+      "tokens_per_second_spread": {
+        "median": 266.582,
+        "min": 263.765,
+        "max": 270.481
+      },
+      "tokens_per_second_samples": [
+        270.48,
+        266.58,
+        263.77
+      ],
+      "per_request_tokens_per_second": {
+        "median": 35.215,
+        "min": 34.74,
+        "max": 35.727
+      },
+      "ttft_seconds": {
+        "median": 0.401,
+        "min": 0.343,
+        "max": 0.423
+      },
+      "completion_tokens_per_request": {
+        "median": 500.0,
+        "min": 463,
+        "max": 512
+      },
+      "rounds": 3,
+      "vram_peak_mib": 13830,
+      "ram_mib": 3952
+    }
+  ]
+}
