@@ -94,6 +94,24 @@ function Wait-Runtimes {
     }
 }
 
+# Kills a process and everything it started (cmd -> uv -> python). It runs no external program:
+# `taskkill` failed with "No process is on the other end of the pipe" once the shell that started
+# the night had gone, and left the run going past its stop time (#30, 2026-12-09).
+function Stop-ProcessTree([System.Diagnostics.Process]$Process) {
+    $all = Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId
+    $tree = [System.Collections.Generic.List[int]]::new()
+    $tree.Add($Process.Id)
+    for ($i = 0; $i -lt $tree.Count; $i++) {
+        foreach ($child in $all | Where-Object { $_.ParentProcessId -eq $tree[$i] }) {
+            if (-not $tree.Contains([int]$child.ProcessId)) { $tree.Add([int]$child.ProcessId) }
+        }
+    }
+    # Children first, so none is left without its parent while still running.
+    for ($i = $tree.Count - 1; $i -ge 0; $i--) {
+        Stop-Process -Id $tree[$i] -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Invoke-HarnessCommand([int]$Number, [string]$Arguments) {
     $slug = ($Arguments -replace '--', '' -replace '[^A-Za-z0-9]+', '-').Trim('-')
     $log = Join-Path $logDir ('{0:D2}-{1}.log' -f $Number, $slug)
@@ -105,9 +123,13 @@ function Invoke-HarnessCommand([int]$Number, [string]$Arguments) {
     while (-not $process.HasExited) {
         if (Test-PastDeadline) {
             Write-NightLog "[$Number] stop time $($deadline.ToString('yyyy-MM-dd HH:mm')) reached: stopping it"
-            taskkill /T /F /PID $process.Id *> $null
-            $process.WaitForExit()
-            return 'stopped'
+            try {
+                Stop-ProcessTree $process
+            } catch {
+                Write-NightLog "[$Number] could not stop it: $_; trying again"
+            }
+            if ($process.WaitForExit(30000)) { return 'stopped' }
+            continue
         }
         Start-Sleep -Seconds 5
     }
