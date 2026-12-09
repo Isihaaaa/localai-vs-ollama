@@ -176,6 +176,7 @@ builds static images from `results/` only, with Hungarian labels, into `docs/cha
 
 - Each configuration (Model, Runtime or Reference model, Thinking mode, Benchmark) is shown once, from its largest problem selection, the newest run on a tie. Ranges and the `greedy` Sampling profile are left out.
 - A configuration with no data is left out, not drawn as zero; a chart with no data at all is skipped and its old image removed. Every chart names the selections and the dates of its data.
+- `thinking.png` also shows the Reference models' time per question, with a footnote: it is measured in the cloud over the API, network included, so it is not the local machine's speed. `speed.png` has no Reference models: they have no speed run.
 - Reference results are read from `results/reference/`, speed measurements from `kind: speed-run` files (one entry per Runtime and concurrency level: `runtime`, `concurrency`, `tokens_per_second`).
 - `--machine-id` limits the local runs to one machine.
 
