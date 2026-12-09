@@ -12,6 +12,7 @@ holds a ``check(candidate)`` function with the base and the extra inputs.
 import gzip
 import json
 import re
+import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -71,20 +72,31 @@ class Problem:
     def prompt(self) -> str:
         return PROMPT_TEMPLATE.format(prompt=self.signature)
 
-    def program(self, code: str) -> str:
-        """The solution after the problem's prompt (its imports and helpers), then its tests."""
+    def program(self, code: str, marker: str) -> str:
+        """The solution after the problem's prompt (its imports and helpers), then its tests.
+
+        It prints ``marker`` last, once every test has passed.
+        """
         if re.search(rf"\bdef\s+{re.escape(self.entry_point)}\s*\(", code):
             solution = f"{self.signature}\n\n{code}\n"
         else:  # only the body, continuing the prompt's signature
             solution = f"{self.signature}{code}\n"
-        return f"{solution}\n\n{self.test}\n\ncheck({self.entry_point})\n"
+        return f"{solution}\n\n{self.test}\n\ncheck({self.entry_point})\nprint('{marker}')\n"
 
     def score(self, content: str) -> tuple[str | None, bool]:
-        """The sandbox's verdict as the extracted answer (None: no code), and whether every test passed."""
+        """The sandbox's verdict as the extracted answer (None: no code), and whether every test passed.
+
+        Exit status 0 is not enough: code that calls ``sys.exit(0)`` before the
+        tests would pass. Only a program that printed its marker, which is new for
+        every run and so unknown to the model, ran all its tests.
+        """
         code = extract_code(content, self.entry_point)
         if code is None:
             return None, False
-        verdict = self.sandbox.run(self.program(code))
+        marker = f"harness-tests-passed-{uuid.uuid4().hex}"
+        verdict = self.sandbox.run(self.program(code, marker))
+        if verdict.passed and not verdict.output.rstrip().endswith(marker):
+            return "failed: exited before the tests finished", False
         return verdict.label(), verdict.passed
 
 

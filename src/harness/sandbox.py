@@ -12,7 +12,9 @@ The image is ``docker/humaneval-sandbox``: Python with numpy, built once
 
 import subprocess
 import threading
+import time
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Literal, Protocol
@@ -49,6 +51,8 @@ class Verdict:
     status: Status
     detail: str = ""
     """The end of what it wrote to stderr, e.g. the assertion that failed."""
+    output: str = ""
+    """The end of what it wrote to stdout."""
 
     @property
     def passed(self) -> bool:
@@ -64,25 +68,47 @@ class Verdict:
 
 class Sandbox(Protocol):
     def run(self, program: str) -> Verdict:
-        """Run a Python program; it passes if it exits with status 0 within the time limit."""
+        """Run a program; it passes if it exits with status 0 within the time limit.
+
+        Exit status 0 alone does not prove the tests ran: the caller checks ``output``
+        for a marker its program prints last (``humaneval.Problem``).
+        """
         ...
 
 
+PYTHON = ("python", "-I", "-")
+
+
 class DockerSandbox:
+    """One fresh container per program.
+
+    ``command`` reads the program from stdin inside ``image``: Python for
+    HumanEval+; another language brings its own image and command (a compile
+    and run script), and keeps the isolation, limits and verdicts here.
+    """
+
     def __init__(
         self,
         image: str = IMAGE,
         time_limit_seconds: float = DEFAULT_TIME_LIMIT_SECONDS,
         docker: str = "docker",
+        command: Sequence[str] = PYTHON,
     ) -> None:
         self.image = image
         self.time_limit_seconds = time_limit_seconds
         self._docker = docker
+        self._command = list(command)
 
     def describe(self) -> str:
         return f"Docker {self.image}, no network, {self.time_limit_seconds:g} s per problem"
 
     def run(self, program: str) -> Verdict:
+        verdict = self._run(program)
+        assert verdict is not None, "only a probe returns None"
+        return verdict
+
+    def _run(self, program: str, probing: bool = False) -> Verdict | None:
+        """The program's verdict; a ``probing`` run returns None if the sandbox itself failed."""
         name = f"harness-sandbox-{uuid.uuid4().hex[:12]}"
         command = [
             self._docker, "run", "--rm", "-i", "--name", name,
@@ -94,41 +120,56 @@ class DockerSandbox:
             "--cpus", "1", "--pids-limit", "128",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             self.image,
-            # TERM at the limit, KILL two seconds later for a program that ignores TERM; either way exit 124.
-            "timeout", "-k", "2", f"{self.time_limit_seconds:g}", "python", "-I", "-",
+            # TERM at the limit (exit 124), KILL two seconds later for a program that ignores TERM (exit 137).
+            "timeout", "-k", "2", f"{self.time_limit_seconds:g}", *self._command,
         ]  # fmt: skip
         try:
             process = subprocess.Popen(
-                command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
+                command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
             )
         except OSError as error:
             raise SandboxUnavailable(f"Docker could not be started for the code sandbox: {error}.") from error
-        assert process.stdin is not None and process.stderr is not None
-        tail = _Tail(process.stderr)
+        assert process.stdin is not None and process.stdout is not None and process.stderr is not None
+        out, err = _Tail(process.stdout), _Tail(process.stderr)
+        started = time.monotonic()
+        finished = False
         try:
-            process.stdin.write(program.encode("utf-8"))
-            process.stdin.close()
-        except OSError:
-            pass  # The container ended before reading all of it; its exit code says why.
-        try:
-            code = process.wait(timeout=self.time_limit_seconds + _CONTAINER_GRACE_SECONDS)
-        except subprocess.TimeoutExpired:
-            subprocess.run([self._docker, "kill", name], capture_output=True, timeout=60, check=False)
-            process.kill()
-            process.wait()
-            tail.join()
-            return Verdict("timeout", tail.text())
-        tail.join()
-        detail = tail.text()
+            try:
+                process.stdin.write(program.encode("utf-8"))
+                process.stdin.close()
+            except OSError:
+                pass  # The container ended before reading all of it; its exit code says why.
+            try:
+                code = process.wait(timeout=self.time_limit_seconds + _CONTAINER_GRACE_SECONDS)
+            except subprocess.TimeoutExpired:
+                return Verdict("timeout", err.text(), out.text())
+            finished = True
+        finally:
+            if not finished:  # timed out, or Ctrl+C: never leave the container running
+                self._kill(name, process)
+            out.join()
+            err.join()
+        elapsed = time.monotonic() - started
+        detail, output = err.text(), out.text()
         if code == 0:
-            return Verdict("passed", detail)
+            return Verdict("passed", detail, output)
         if code == _DOCKER_FAILED and _from_docker(detail):
-            raise SandboxUnavailable(f"The code sandbox ({self.image}) could not run: {detail.strip()}")
-        if code == _TIMED_OUT:
-            return Verdict("timeout", f"stopped after {self.time_limit_seconds:g} s")
+            # A program can print the same and exit 125: only a sandbox that cannot run
+            # even an empty program is lost.
+            if probing:
+                return None
+            if self._run("pass\n", probing=True) is None:
+                raise SandboxUnavailable(f"The code sandbox ({self.image}) could not run: {detail.strip()}")
+        if code == _TIMED_OUT or (code == _KILLED and elapsed >= self.time_limit_seconds):
+            return Verdict("timeout", f"stopped after {self.time_limit_seconds:g} s", output)
         if code == _KILLED and not detail.strip():
-            return Verdict("failed", "killed, most likely for using more than the memory limit")
-        return Verdict("failed", detail or f"exit code {code}")
+            return Verdict("failed", "killed, most likely for using more than the memory limit", output)
+        return Verdict("failed", detail or f"exit code {code}", output)
+
+    def _kill(self, name: str, process: "subprocess.Popen[bytes]") -> None:
+        subprocess.run([self._docker, "kill", name], capture_output=True, timeout=60, check=False)
+        process.kill()
+        process.wait()
 
     def ensure_image(self, build_context: Path) -> None:
         """Build the image from ``build_context`` unless this machine already has it."""

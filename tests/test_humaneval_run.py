@@ -29,7 +29,8 @@ class FakeSandbox:
         if index in self.hangs:
             return Verdict("timeout")
         if f"return {2 * index}\n" in program:
-            return Verdict("passed")
+            marker = program.rstrip().rsplit("print('", 1)[1].rstrip("')")
+            return Verdict("passed", output=f"{marker}\n")
         return Verdict("failed", "AssertionError")
 
 

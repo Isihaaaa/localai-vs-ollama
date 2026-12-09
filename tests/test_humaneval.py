@@ -26,14 +26,21 @@ ROWS = [
 
 
 class RecordingSandbox:
-    """Remembers the programs it was given and answers with a fixed verdict."""
+    """Remembers the programs it was given and answers with a fixed verdict.
 
-    def __init__(self, verdict: Verdict = Verdict("passed")) -> None:
+    A passing program prints the marker its last line writes, as a real one would.
+    """
+
+    def __init__(self, verdict: Verdict = Verdict("passed"), reaches_the_end: bool = True) -> None:
         self.verdict = verdict
+        self.reaches_the_end = reaches_the_end
         self.programs: list[str] = []
 
     def run(self, program: str) -> Verdict:
         self.programs.append(program)
+        if self.verdict.status == "passed" and self.reaches_the_end:
+            marker = program.rstrip().rsplit("print(", 1)[1].strip("')\"")
+            return Verdict("passed", output=f"{marker}\n")
         return self.verdict
 
 
@@ -101,8 +108,25 @@ def test_the_program_puts_the_solution_after_the_prompt_and_runs_the_tests_again
 
     [program] = sandbox.programs
     assert program.startswith(ROWS[0]["prompt"])  # keeps the prompt's imports and helpers
-    assert program.index("return a + b") < program.index("def check(candidate)")
-    assert program.rstrip().endswith("check(add)")
+    assert program.index("return a + b") < program.index("def check(candidate)") < program.index("check(add)")
+
+
+def test_a_solution_that_exits_before_the_tests_run_fails(test_split: Path) -> None:
+    # e.g. sys.exit(0) at module level: exit code 0, but check() never ran.
+    [problem] = load_problems(test_split, [0], RecordingSandbox(reaches_the_end=False))
+    assert problem.score("```python\nimport sys\ndef add(a, b):\n    return 0\nsys.exit(0)\n```") == (
+        "failed: exited before the tests finished",
+        False,
+    )
+
+
+def test_every_program_gets_its_own_end_marker(test_split: Path) -> None:
+    sandbox = RecordingSandbox()
+    [problem] = load_problems(test_split, [0], sandbox)
+    problem.score("```python\ndef add(a, b):\n    return a + b\n```")
+    problem.score("```python\ndef add(a, b):\n    return a + b\n```")
+    first, second = (p.rstrip().rsplit("\n", 1)[1] for p in sandbox.programs)
+    assert first != second
 
 
 def test_a_failing_solution_scores_wrong_with_the_error_as_its_extracted_answer(test_split: Path) -> None:

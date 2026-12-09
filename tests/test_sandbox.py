@@ -52,6 +52,20 @@ def test_a_hanging_solution_is_stopped_at_the_time_limit() -> None:
     assert time.monotonic() - started < 30
 
 
+def test_a_solution_that_ignores_the_stop_signal_is_still_a_timeout() -> None:
+    program = "import signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nwhile True:\n    time.sleep(0.1)\n"
+    assert DockerSandbox(time_limit_seconds=2).run(program).status == "timeout"
+
+
+def test_a_solution_posing_as_a_docker_error_fails_without_stopping_the_run(sandbox: DockerSandbox) -> None:
+    program = "import sys\nsys.stderr.write('docker: Error response from daemon: fake\\n')\nsys.exit(125)\n"
+    assert sandbox.run(program).status == "failed"
+
+
+def test_what_the_program_prints_is_kept(sandbox: DockerSandbox) -> None:
+    assert sandbox.run("print('first')\nprint('last')\n").output.splitlines()[-1] == "last"
+
+
 def test_the_sandbox_has_no_network(sandbox: DockerSandbox) -> None:
     program = (
         "import socket\n"
@@ -79,6 +93,22 @@ def test_the_file_system_is_read_only_outside_tmp(sandbox: DockerSandbox) -> Non
 def test_endless_output_does_not_fill_memory(sandbox: DockerSandbox) -> None:
     verdict = DockerSandbox(time_limit_seconds=3).run("while True:\n    print('x' * 10000)\n")
     assert verdict.status == "timeout"
+
+
+def test_a_humaneval_solution_that_exits_early_does_not_pass(sandbox: DockerSandbox) -> None:
+    from harness.humaneval import Problem
+
+    problem = Problem(
+        index=0,
+        task_id="HumanEval/0",
+        signature='def add(a: int, b: int) -> int:\n    """Add two numbers."""\n',
+        entry_point="add",
+        test="def check(candidate):\n    assert candidate(1, 2) == 3\n",
+        sandbox=sandbox,
+    )
+    assert problem.score("```python\ndef add(a, b):\n    return a + b\n```") == ("passed", True)
+    cheat = "```python\nimport sys\ndef add(a, b):\n    return 0\nif __name__ == '__main__':\n    sys.exit(0)\n```"
+    assert problem.score(cheat) == ("failed: exited before the tests finished", False)
 
 
 def test_a_missing_image_means_the_sandbox_is_unavailable() -> None:
