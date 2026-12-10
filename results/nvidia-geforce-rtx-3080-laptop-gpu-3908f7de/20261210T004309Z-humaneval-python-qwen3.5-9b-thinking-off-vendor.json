@@ -1,0 +1,83 @@
+{
+  "schema_version": 6,
+  "kind": "benchmark-run",
+  "run_id": "humaneval-python-qwen3.5-9b-91af5c77b4a3",
+  "started_at": "2026-12-10T00:43:09.426699+00:00",
+  "model": "qwen3.5-9b",
+  "model_file": {
+    "name": "Qwen3.5-9B-Q4_K_M.gguf",
+    "sha256": "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8"
+  },
+  "thinking_mode": "off",
+  "reasoning_effort": "none",
+  "sampling": {
+    "profile": "vendor",
+    "temperature": 1.0,
+    "top_p": 0.95,
+    "presence_penalty": 1.5,
+    "top_k": 20,
+    "min_p": 0.0,
+    "repeat_penalty": 1.0,
+    "seed": 20261119
+  },
+  "context_window": 16384,
+  "benchmark": {
+    "name": "humaneval-python",
+    "questions": 50,
+    "selection": "subset-50"
+  },
+  "machine": {
+    "machine_id": "nvidia-geforce-rtx-3080-laptop-gpu-3908f7de",
+    "os": "Windows 11 (10.0.26300)",
+    "cpu": "AMD Ryzen 9 5900HX with Radeon Graphics",
+    "memory_gb": 63,
+    "gpus": [
+      {
+        "name": "NVIDIA GeForce RTX 3080 Laptop GPU",
+        "vram_mb": 16384,
+        "driver": "591.44"
+      }
+    ],
+    "script_version": "0.1.0",
+    "script_commit": "ec7c1cd",
+    "platform": "windows-nvidia",
+    "runtime_path": "docker",
+    "model_memory_gb": 16.0,
+    "hardware_tier": "M",
+    "runtime_versions": {
+      "localai": "v4.12.1 (ec9274027eadd552d56f2c6c1fe86cd9216a991a)"
+    }
+  },
+  "results": [
+    {
+      "runtime": "localai",
+      "answered": 50,
+      "correct": 40,
+      "failed": 0,
+      "unparseable": 0,
+      "unparseable_indices": [],
+      "retries": 0,
+      "truncated": 0,
+      "reasoned": 0,
+      "accuracy": 0.8,
+      "failures": [],
+      "raw_responses_sha256": "ddb033473acd1771c1654990a9d97618479c32030da71267710e4d6caab052da",
+      "performance": {
+        "load_seconds": 5.64,
+        "generation_seconds": 359.656,
+        "scoring_seconds": 52.111,
+        "prompt_tokens": 8820,
+        "completion_tokens": 20179,
+        "tokens_per_second": 56.11
+      }
+    }
+  ],
+  "machine_state": {
+    "samples": 84,
+    "temperature_c": {
+      "mean": 82.3,
+      "max": 89.0
+    },
+    "thermal_throttling": true
+  }
+}
