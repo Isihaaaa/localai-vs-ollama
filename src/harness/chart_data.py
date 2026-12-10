@@ -51,6 +51,8 @@ class Measurement:
     accuracy: float
     truncated: int
     seconds_per_question: float | None
+    run_seconds: float | None
+    """The run's whole time on this Runtime: loading the model, generating the answers and scoring them."""
     started_at: datetime
 
     @property
@@ -151,7 +153,8 @@ def _benchmark_measurements(document: dict[str, Any], reference: bool) -> list[M
     measurements = []
     for entry in document.get("results", []):
         answered = entry.get("answered") or 0
-        seconds = entry.get("performance", {}).get("generation_seconds")
+        performance = entry.get("performance") or {}
+        seconds = performance.get("generation_seconds")
         configuration = Configuration(
             benchmark=benchmark["name"],
             model=document["model"],
@@ -168,10 +171,18 @@ def _benchmark_measurements(document: dict[str, Any], reference: bool) -> list[M
                 accuracy=entry["accuracy"],
                 truncated=entry.get("truncated", 0),
                 seconds_per_question=seconds / answered if seconds and answered else None,
+                run_seconds=_run_seconds(performance),
                 started_at=started_at,
             )
         )
     return measurements
+
+
+def _run_seconds(performance: dict[str, Any]) -> float | None:
+    """Load + generation + scoring time; None when the run recorded no generation time."""
+    if not performance.get("generation_seconds"):
+        return None
+    return round(sum(performance.get(k) or 0.0 for k in ("load_seconds", "generation_seconds", "scoring_seconds")), 3)
 
 
 def _speed_measurements(document: dict[str, Any]) -> list[SpeedMeasurement]:

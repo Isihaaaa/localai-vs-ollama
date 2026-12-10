@@ -45,6 +45,8 @@ _PAGE_LABELS: dict[str, dict[str, str]] = {
         "truncated": "Levágott válaszok",
         "seconds": "Idő kérdésenként",
         "seconds_unit": "s",
+        "run_time": "Futás ideje",
+        "duration_units": {"h": "ó", "m": "p", "s": "mp"},
         "tokens_unit": "token/s",
         "all": "mind",
         "none": "egyik sem",
@@ -87,6 +89,8 @@ _PAGE_LABELS: dict[str, dict[str, str]] = {
         "truncated": "Truncated answers",
         "seconds": "Time per question",
         "seconds_unit": "s",
+        "run_time": "Run time",
+        "duration_units": {"h": "h", "m": "min", "s": "s"},
         "tokens_unit": "tok/s",
         "all": "all",
         "none": "none",
@@ -171,6 +175,7 @@ def _row(m: Measurement) -> dict[str, Any]:
         "accuracy": m.accuracy,
         "truncated": m.truncated,
         "seconds_per_question": m.seconds_per_question,
+        "run_seconds": m.run_seconds,
         "date": m.day.isoformat(),
     }
 

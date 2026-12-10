@@ -180,3 +180,13 @@ def test_no_results_at_all_builds_nothing_without_errors(tmp_path: Path) -> None
     written = build_charts(load_results(tmp_path), tmp_path / "charts", HU)
 
     assert all(path is None for path in written.values())
+
+
+def test_run_time_adds_loading_generation_and_scoring(tmp_path: Path) -> None:
+    document = _benchmark_run(questions=50, selection="subset-50")
+    document["results"][0]["performance"] = {"load_seconds": 8.5, "generation_seconds": 300.0, "scoring_seconds": 75.0}
+    _write(tmp_path, MACHINE_ID, "run", document)
+
+    (measurement,) = load_results(tmp_path).measurements
+
+    assert measurement.run_seconds == 383.5

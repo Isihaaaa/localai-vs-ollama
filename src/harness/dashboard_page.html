@@ -107,6 +107,12 @@ function el(tag, attrs, ...children) {
 
 function number(value, digits) { return value.toFixed(digits).replace(".", L.decimal); }
 function percent(value) { return number(value * 100, 1) + "%"; }
+function duration(seconds) {
+  const u = L.duration_units, total = Math.round(seconds);
+  const h = Math.floor(total / 3600), m = Math.floor(total % 3600 / 60), s = total % 60;
+  if (h) return h + " " + u.h + " " + m + " " + u.m;
+  return m ? m + " " + u.m + " " + s + " " + u.s : s + " " + u.s;
+}
 function benchmarkName(b) { return DATA.names.benchmarks[b] || b; }
 function runtimeName(r) { return r === REF ? L.reference : (DATA.names.runtimes[r] || r); }
 function machineName(m) { return m === REF ? L.reference : m; }
@@ -157,6 +163,9 @@ const METRICS = {
   seconds: { label: L.seconds, value: r => r.seconds_per_question, text: r => number(r.seconds_per_question, 1) + " " + L.seconds_unit,
              max: rows => Math.max(...rows.map(r => r.seconds_per_question)) * 1.1,
              keep: r => r.seconds_per_question !== null },
+  run_time: { label: L.run_time, value: r => r.run_seconds, text: r => duration(r.run_seconds),
+              max: rows => Math.max(...rows.map(r => r.run_seconds)) * 1.1,
+              keep: r => r.run_seconds !== null },
 };
 
 function readHash() {
@@ -238,6 +247,7 @@ function tooltip(r) {
     L.accuracy + ": " + percent(r.accuracy) + " (" + r.correct + " / " + r.questions + " " + L.correct + ")",
     L.truncated + ": " + r.truncated,
     r.seconds_per_question !== null ? L.seconds + ": " + number(r.seconds_per_question, 1) + " " + L.seconds_unit : null,
+    r.run_seconds !== null ? L.run_time + ": " + duration(r.run_seconds) : null,
     L.selection + ": " + r.selection,
     L.data + ": " + r.date,
     r.reference ? L.reference : L.machine + ": " + r.machine,
@@ -333,7 +343,7 @@ function renderNotes(rows, speed) {
   if (rows.some(r => r.runtime === "vllm") || speed.some(s => s.runtime === "vllm")) {
     notes.push(L.vllm_caveat);
   }
-  if (metric === "seconds" && rows.some(r => r.reference)) notes.push(L.reference_time_caveat);
+  if ((metric === "seconds" || metric === "run_time") && rows.some(r => r.reference)) notes.push(L.reference_time_caveat);
   notes.push(L.generated);
   document.getElementById("notes").replaceChildren(...notes.map(n => el("p", {}, n)));
 }

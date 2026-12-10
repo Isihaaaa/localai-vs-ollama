@@ -65,6 +65,7 @@ def test_rows_carry_what_the_filters_and_tooltips_show(tmp_path: Path) -> None:
         "accuracy": 0.9,
         "truncated": 2,
         "seconds_per_question": 10.0,
+        "run_seconds": 5000.0,
         "date": "2026-12-07",
     }
 
