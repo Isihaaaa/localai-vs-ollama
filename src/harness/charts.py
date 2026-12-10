@@ -20,6 +20,7 @@ from matplotlib.axes import Axes  # noqa: E402
 from matplotlib.figure import Figure  # noqa: E402
 
 from harness.chart_data import Configuration, Measurement, Results, SpeedMeasurement  # noqa: E402
+from harness.humaneval import LANGUAGES as HUMANEVAL_LANGUAGES  # noqa: E402
 
 # Categorical slots in fixed order (identity follows the entity, never its rank).
 RUNTIME_COLORS = {"localai": "#257de0", "ollama": "#f47230", "vllm": "#00b894"}
@@ -33,10 +34,7 @@ RUNTIME_NAMES = {"localai": "LocalAI", "ollama": "Ollama", "vllm": "vLLM"}
 BENCHMARK_NAMES = {
     "gsm8k": "GSM8K",
     "mmlu": "MMLU",
-    "humaneval-python": "HumanEval+ (Python)",
-    "humaneval-kotlin": "HumanEval (Kotlin)",
-    "humaneval-csharp": "HumanEval (C#)",
-    "humaneval-typescript": "HumanEval (TypeScript)",
+    **{language.benchmark: language.title for language in HUMANEVAL_LANGUAGES},
 }
 REFERENCE_NAMES = {
     "claude-sonnet-5-5": "Claude Sonnet 5.5",

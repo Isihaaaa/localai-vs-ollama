@@ -1,4 +1,4 @@
-"""Running generated code in isolation: a fresh Docker container per program (#6).
+"""Running generated code in isolation: a fresh Docker container per program (#6, #7).
 
 The container has no network, no capabilities, a read-only file system (a small
 ``/tmp`` aside), limited memory, CPU and processes, and a time limit. A broken
@@ -6,8 +6,9 @@ or hanging solution therefore ends as a ``failed`` or ``timeout`` verdict; it
 cannot crash or stall the run, nor touch the machine. The program is passed on
 stdin, so nothing is mounted from the host.
 
-The image is ``docker/humaneval-sandbox``: Python with numpy, built once
-(``ensure_image``) and then used offline.
+The default image is ``docker/humaneval-sandbox``: Python with numpy. Every
+other HumanEval language brings its own image and command (``humaneval.Language``).
+An image is built once (``ensure_image``) and then used offline.
 """
 
 import re

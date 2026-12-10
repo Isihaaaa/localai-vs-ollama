@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1.7
 # The sandbox HumanEval C# solutions run in (#7): the .NET SDK's C# compiler and runtime.
 # The harness builds it on first use (`harness humaneval-csharp`), or by hand:
 #

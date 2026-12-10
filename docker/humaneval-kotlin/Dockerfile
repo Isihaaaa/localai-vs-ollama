@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1.7
 # The sandbox HumanEval Kotlin solutions run in (#7): the Kotlin compiler on a JDK.
 # The harness builds it on first use (`harness humaneval-kotlin`), or by hand:
 #

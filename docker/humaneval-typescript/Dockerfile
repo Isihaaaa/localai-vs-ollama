@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1.7
 # The sandbox HumanEval TypeScript solutions run in (#7): the TypeScript compiler on Node.js.
 # The harness builds it on first use (`harness humaneval-typescript`), or by hand:
 #

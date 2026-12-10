@@ -131,7 +131,8 @@ def test_kotlin_problems_keep_the_humaneval_number_in_task_order(tmp_path: Path)
 
     problems = load_problems(split, range(count_problems(split)), RecordingSandbox(), KOTLIN)
 
-    assert [p.task_id for p in problems] == ["HumanEval/2", "HumanEval/53"]
+    # JetBrains left out HumanEval/32, /38 and /50 and numbered the rest on: its 53 is HumanEval/56.
+    assert [p.task_id for p in problems] == ["HumanEval/2", "HumanEval/56"]
     assert problems[1].entry_point == "add"
     assert problems[1].language is KOTLIN
 
@@ -167,6 +168,17 @@ def test_a_csharp_test_keeps_only_its_main_method() -> None:
 def test_a_split_whose_shape_changed_is_refused(language: Language, row: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match="HumanEval_53"):
         convert_multipl_e([row], language)
+
+
+@pytest.mark.parametrize(("kotlin", "humaneval"), [(0, 0), (31, 31), (32, 33), (37, 39), (38, 40), (47, 49), (48, 51), (50, 53), (160, 163)])
+def test_kotlin_s_renumbered_problems_get_their_humaneval_number_back(kotlin: int, humaneval: int) -> None:
+    [row] = convert_kotlin([{**KOTLIN_ROW, "task_id": f"HumanEval_kotlin/{kotlin}"}])
+    assert row["task_id"] == f"HumanEval/{humaneval}"
+
+
+def test_a_csharp_prompt_without_the_problem_class_is_refused() -> None:
+    with pytest.raises(ValueError, match="HumanEval_53"):
+        convert_multipl_e([{**CSHARP_ROW, "prompt": CSHARP_ROW["prompt"].replace("class Problem", "class Solution")}], CSHARP)
 
 
 def test_a_kotlin_split_whose_shape_changed_is_refused() -> None:
@@ -337,7 +349,7 @@ def test_a_failing_test_scores_wrong_with_the_error_as_its_extracted_answer(tmp_
 def test_written_splits_are_json_lines(tmp_path: Path) -> None:
     split = write_split(convert_kotlin([KOTLIN_ROW]), tmp_path / "test.jsonl")
     [line] = split.read_text(encoding="utf-8").splitlines()
-    assert json.loads(line)["task_id"] == "HumanEval/53"
+    assert json.loads(line)["task_id"] == "HumanEval/56"
 
 
 @pytest.mark.parametrize(

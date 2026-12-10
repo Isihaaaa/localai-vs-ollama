@@ -37,7 +37,7 @@ import httpx
 from harness.answers import visible_text
 from harness.sandbox import IMAGE as PYTHON_IMAGE
 from harness.sandbox import PYTHON as PYTHON_COMMAND
-from harness.sandbox import DockerSandbox, Sandbox
+from harness.sandbox import DEFAULT_TIME_LIMIT_SECONDS, DockerSandbox, Sandbox
 
 RELEASE_URL = (
     "https://github.com/evalplus/humanevalplus_release/releases/download/v0.1.10/HumanEvalPlus-OriginFmt.jsonl.gz"
@@ -172,7 +172,7 @@ def extract_code(response: str, entry_point: str, language: "Language | None" = 
         return defining[-1]
     if blocks:
         return blocks[-1]
-    if not _FENCE.search(visible) and language.defines(visible, entry_point):
+    if language.defines(visible, entry_point):
         return visible.strip()
     return None
 
@@ -349,10 +349,19 @@ def convert_release(archive: Path, path: Path) -> Path:
     return write_split(rows, path)
 
 
+_KOTLIN_LEFT_OUT = (32, 38, 50)
+"""The HumanEval problems Kotlin_HumanEval does not have (find_zero, decode_cyclic, decode_shift)."""
+_KOTLIN_NUMBERS = [n for n in range(164) if n not in _KOTLIN_LEFT_OUT]
+"""Kotlin_HumanEval numbers its problems on over the gaps: its number N is HumanEval ``_KOTLIN_NUMBERS[N]``."""
+
+
 def convert_kotlin(rows: Iterable[Mapping[str, Any]]) -> list[dict[str, str]]:
     """JetBrains's Kotlin_HumanEval rows in the common shape, ordered by HumanEval number.
 
-    A row whose test is not a ``main`` function is refused: the marker goes at its end.
+    Its task ids are renumbered past the three problems it leaves out, so
+    ``HumanEval_kotlin/50`` is HumanEval/53 (``add``): the task id gets the
+    HumanEval number back. A row whose test is not a ``main`` function is
+    refused: the marker goes at its end.
     """
     converted = []
     for row in rows:
@@ -361,7 +370,7 @@ def convert_kotlin(rows: Iterable[Mapping[str, Any]]) -> list[dict[str, str]]:
             raise ValueError(f"{row['task_id']}'s test is not a main function; check convert_kotlin in humaneval.py")
         converted.append(
             {
-                "task_id": f"HumanEval/{_number(row['task_id'])}",
+                "task_id": f"HumanEval/{_KOTLIN_NUMBERS[_number(row['task_id'])]}",
                 "prompt": row["prompt"],
                 "entry_point": row["entry_point"],
                 "test": test + "\n",
@@ -383,14 +392,15 @@ def convert_multipl_e(rows: Iterable[Mapping[str, Any]], language: "Language") -
     prompt's method, adds ``Main`` and closes the class: only ``Main`` is kept,
     as the program puts it into the class itself. A row of another shape is refused.
     """
-    code = _MULTIPL_E_CODES[language.name]
+    dataset = _MULTIPL_E_DATASETS[language.name]
     converted = []
     for row in rows:
-        signature = _MULTIPL_E_SIGNATURE[code].search(row["prompt"])
+        signature = _MULTIPL_E_SIGNATURE[dataset].search(row["prompt"])
         test = row["tests"]
-        if code == "cs":
+        if dataset == "cs":
             stripped = test.strip()
-            if signature is None or not (stripped.startswith("}") and stripped.endswith("}")) or "Main(" not in test:
+            shaped = stripped.startswith("}") and stripped.endswith("}") and "Main(" in test
+            if signature is None or not shaped or row["prompt"].count(_CSHARP_CLASS + " {") != 1:
                 signature = None
             else:
                 test = _structural_equals(stripped[1:-1].strip("\n").rstrip() + "\n", row["name"])
@@ -407,7 +417,8 @@ def convert_multipl_e(rows: Iterable[Mapping[str, Any]], language: "Language") -
     return sorted(converted, key=lambda r: _number(r["task_id"]))
 
 
-_MULTIPL_E_CODES = {"csharp": "cs", "typescript": "ts"}
+_MULTIPL_E_DATASETS = {"csharp": "cs", "typescript": "ts"}
+"""MultiPL-E's name for each language, as in its ``humaneval-cs`` dataset."""
 
 _ASSERT = re.compile(r"^(\s*)Debug\.Assert\((.*)\);\s*$")
 _EQUALS = ".Equals("
@@ -497,19 +508,19 @@ def ensure_kotlin_split(path: Path) -> Path:
 
 
 def _ensure_multipl_e(language_name: str) -> Callable[[Path], Path]:
-    code = _MULTIPL_E_CODES[language_name]
+    dataset = _MULTIPL_E_DATASETS[language_name]
 
     def ensure(path: Path) -> Path:
         """Download MultiPL-E's translation at a pinned revision and keep it at ``path``."""
-        url = MULTIPL_E_URL.format(language=code)
-        return _ensure(path, lambda: convert_multipl_e(_parquet_rows(url, MULTIPL_E_SHA256[code]), LANGUAGE[language_name]))
+        url = MULTIPL_E_URL.format(language=dataset)
+        return _ensure(path, lambda: convert_multipl_e(_parquet_rows(url, MULTIPL_E_SHA256[dataset]), LANGUAGE[language_name]))
 
     return ensure
 
 
 # --- The languages ---------------------------------------------------------------------
 
-_ANSWER_RULE = "in a single ```{tag} code block. Do not include {entry} or tests.\n\n```{tag}\n{{prompt}}```"
+_ANSWER_RULE = "in a single ```{tag} code block. Do not include {omit} or tests.\n\n```{tag}\n{{prompt}}```"
 
 PYTHON: Language = Language(
     name="python",
@@ -527,8 +538,7 @@ PYTHON: Language = Language(
     image=PYTHON_IMAGE,
     docker_dir="humaneval-sandbox",
     command=PYTHON_COMMAND,
-    # The slowest canonical HumanEval+ solution needs about 10 s.
-    time_limit_seconds=30.0,
+    time_limit_seconds=DEFAULT_TIME_LIMIT_SECONDS,
 )
 KOTLIN: Language = Language(
     name="kotlin",
@@ -536,7 +546,7 @@ KOTLIN: Language = Language(
     fence_tags=frozenset({"", "kotlin", "kt", "kts"}),
     definition=r"\bfun\s+(?:<[^>]*>\s*)?{name}\s*\(",
     instruction="Complete the following Kotlin function.\nReply with the complete function, including the imports it needs, "
-    + _ANSWER_RULE.format(tag="kotlin", entry="a main function"),
+    + _ANSWER_RULE.format(tag="kotlin", omit="a main function"),
     assemble=_kotlin_program,
     ensure_split=ensure_kotlin_split,
     image="localai-vs-ollama/humaneval-kotlin:1",
@@ -552,7 +562,7 @@ CSHARP: Language = Language(
     definition=r"\bstatic\b[^;{{}}()=]*?\b{name}\s*(?:<[^>]*>)?\s*\(",
     instruction="Complete the static method of the following C# class.\n"
     "Reply with the complete class Problem, including the using directives it needs, "
-    + _ANSWER_RULE.format(tag="csharp", entry="a Main method"),
+    + _ANSWER_RULE.format(tag="csharp", omit="a Main method"),
     assemble=_csharp_program,
     ensure_split=_ensure_multipl_e("csharp"),
     image="localai-vs-ollama/humaneval-csharp:1",
@@ -566,7 +576,7 @@ TYPESCRIPT: Language = Language(
     fence_tags=frozenset({"", "typescript", "ts"}),
     definition=r"\bfunction\s+{name}\s*(?:<[^>]*>)?\s*\(|\b(?:const|let|var)\s+{name}\b",
     instruction="Complete the following TypeScript function.\nReply with the complete function "
-    + _ANSWER_RULE.format(tag="typescript", entry="calls of it"),
+    + _ANSWER_RULE.format(tag="typescript", omit="calls of it"),
     assemble=_typescript_program,
     ensure_split=_ensure_multipl_e("typescript"),
     image="localai-vs-ollama/humaneval-typescript:1",
