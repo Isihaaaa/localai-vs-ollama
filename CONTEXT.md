@@ -146,7 +146,8 @@ flowchart LR
     subgraph cloud["Cloud"]
         claude["Claude API<br/>Reference models"]:::planned
         repo["GitHub repo<br/>results from every machine"]
-        dashboard["Dashboard, charts,<br/>client deck"]
+        dashboard["Dashboard, charts"]
+        deck["Client deck"]:::planned
     end
 
     person --> harness
@@ -163,6 +164,7 @@ flowchart LR
     harness --> results
     results -->|"pull request"| repo
     repo -->|"harness dashboard, harness charts"| dashboard
+    dashboard -.-> deck
 
     classDef planned stroke-dasharray: 5 5
 ```

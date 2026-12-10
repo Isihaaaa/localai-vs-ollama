@@ -94,7 +94,7 @@ def load_results(results_dir: Path, machine_id: str | None = None) -> Results:
     documents = [(path, json.loads(path.read_text(encoding="utf-8"))) for path in files]
     measurements: list[Measurement] = []
     speed: list[SpeedMeasurement] = []
-    machines: dict[str, tuple[str, Machine]] = {}
+    machines: dict[str, tuple[datetime, Machine]] = {}
     for path, document in documents:
         reference = path.parent.name == REFERENCE_DIR
         if not reference and machine_id is not None and _machine_id(document) != machine_id:
@@ -104,8 +104,8 @@ def load_results(results_dir: Path, machine_id: str | None = None) -> Results:
         elif document.get("kind") == "speed-run":
             speed.extend(_speed_measurements(document))
         machine = None if reference else _machine(document)
-        started_at = str(document.get("started_at", ""))
-        if machine and (machine.machine_id not in machines or started_at > machines[machine.machine_id][0]):
+        started_at = _started_at(document)
+        if machine and started_at and (machine.machine_id not in machines or started_at > machines[machine.machine_id][0]):
             machines[machine.machine_id] = (started_at, machine)
     return Results(
         measurements=best_per_configuration(measurements),
@@ -195,7 +195,7 @@ def _machine(document: dict[str, Any]) -> Machine | None:
     if not isinstance(machine, dict) or not machine.get("machine_id"):
         return None
     gpus = [
-        (str(gpu.get("name")), gpu.get("vram_mb"))
+        (str(gpu.get("name")), gpu["vram_mb"] if isinstance(gpu.get("vram_mb"), int) else None)
         for gpu in machine.get("gpus") or []
         if isinstance(gpu, dict) and gpu.get("name")
     ]
@@ -207,6 +207,13 @@ def _machine(document: dict[str, Any]) -> Machine | None:
         os=machine.get("os"),
         hardware_tier=machine.get("hardware_tier"),
     )
+
+
+def _started_at(document: dict[str, Any]) -> datetime | None:
+    try:
+        return datetime.fromisoformat(document["started_at"])
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def _machine_id(document: dict[str, Any]) -> str | None:

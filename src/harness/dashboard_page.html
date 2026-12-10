@@ -113,7 +113,8 @@ function machineName(m) { return m === REF ? L.reference : m; }
 function thinkingName(t) { return L.thinking[t] || t; }
 function runtimeKey(row) { return row.reference ? REF : row.runtime; }
 function machineKey(row) { return row.reference ? REF : (row.machine || "?"); }
-function color(row) { return row.reference ? DATA.colors.reference : (DATA.colors.runtimes[row.runtime] || DATA.colors.other); }
+function runtimeColor(key) { return key === REF ? DATA.colors.reference : (DATA.colors.runtimes[key] || DATA.colors.other); }
+function color(row) { return runtimeColor(runtimeKey(row)); }
 function benchmarkOrder(b) { const i = BENCHMARK_ORDER.indexOf(b); return i < 0 ? BENCHMARK_ORDER.length : i; }
 function unique(values) { return [...new Set(values)]; }
 function dayRange(days) {
@@ -121,7 +122,8 @@ function dayRange(days) {
   if (!sorted.length) return "-";
   return sorted[0] === sorted[sorted.length - 1] ? sorted[0] : sorted[0] + " – " + sorted[sorted.length - 1];
 }
-function selectionOrder(a, b) { return (a === "full-split" ? 0 : 1) - (b === "full-split" ? 0 : 1) || a.localeCompare(b); }
+function selectionSize(s) { return s === "full-split" ? Infinity : Number((s.match(/\d+/) || [0])[0]); }
+function selectionOrder(a, b) { return selectionSize(b) - selectionSize(a) || a.localeCompare(b); }
 function footnote(rows) {
   return L.selection + ": " + unique(rows.map(r => r.selection)).sort(selectionOrder).join(", ") +
          " · " + L.data + ": " + dayRange(rows.map(r => r.date));
@@ -152,7 +154,7 @@ const METRICS = {
   truncated: { label: L.truncated, value: r => r.truncated / r.questions,
                text: r => r.truncated + " / " + r.questions + " (" + percent(r.truncated / r.questions) + ")",
                max: rows => Math.max(0.05, ...rows.map(r => r.truncated / r.questions)) * 1.1 },
-  seconds: { label: L.seconds, value: r => r.seconds_per_question, text: r => number(r.seconds_per_question, 1) + " s",
+  seconds: { label: L.seconds, value: r => r.seconds_per_question, text: r => number(r.seconds_per_question, 1) + " " + L.seconds_unit,
              max: rows => Math.max(...rows.map(r => r.seconds_per_question)) * 1.1,
              keep: r => r.seconds_per_question !== null },
 };
@@ -181,17 +183,17 @@ function renderFilters() {
     const values = unique(DATA.rows.map(d.of)).sort(d.order || ((a, b) => String(d.name(a)).localeCompare(String(d.name(b)))));
     if (!chosen[d.key]) chosen[d.key] = new Set(values);
     const set = chosen[d.key];
-    const toggleAll = () => { chosen[d.key] = set.size === values.length ? new Set() : new Set(values); update(); };
+    const allChosen = values.every(v => set.has(v));
+    const toggleAll = () => { chosen[d.key] = allChosen ? new Set() : new Set(values); update(); };
     form.append(el("fieldset", {},
       el("legend", {}, d.label, el("button", { type: "button", onclick: toggleAll },
-        set.size === values.length ? L.none : L.all)),
+        allChosen ? L.none : L.all)),
       el("div", { class: "chips" }, values.map(v => el("label", { class: "chip" + (set.has(v) ? "" : " off") },
         el("input", { type: "checkbox", checked: set.has(v), onchange: e => {
           if (e.target.checked) set.add(v); else set.delete(v);
           update();
         } }),
-        d.key === "runtime" ? el("span", { class: "dot", style: "background:" + (v === REF ? DATA.colors.reference
-          : (DATA.colors.runtimes[v] || DATA.colors.other)) }) : null,
+        d.key === "runtime" ? el("span", { class: "dot", style: "background:" + runtimeColor(v) }) : null,
         d.name(v)))),
     ));
   }
@@ -235,7 +237,7 @@ function tooltip(r) {
     benchmarkName(r.benchmark),
     L.accuracy + ": " + percent(r.accuracy) + " (" + r.correct + " / " + r.questions + " " + L.correct + ")",
     L.truncated + ": " + r.truncated,
-    r.seconds_per_question !== null ? L.seconds + ": " + number(r.seconds_per_question, 1) + " s" : null,
+    r.seconds_per_question !== null ? L.seconds + ": " + number(r.seconds_per_question, 1) + " " + L.seconds_unit : null,
     L.selection + ": " + r.selection,
     L.data + ": " + r.date,
     r.reference ? L.reference : L.machine + ": " + r.machine,
@@ -253,8 +255,15 @@ function renderMatrix(rows) {
     if (!configurations.has(key)) configurations.set(key, { sample: r, cells: {} });
     configurations.get(key).cells[r.benchmark] = r;
   }
+  // Only results asked the same problems are compared: the best per Benchmark and selection, where 2+ share one.
   const best = {};
-  for (const b of benchmarks) best[b] = Math.max(...rows.filter(r => r.benchmark === b).map(r => r.accuracy));
+  for (const r of rows) {
+    const key = r.benchmark + "|" + r.selection;
+    best[key] = best[key] || { accuracy: -1, count: 0 };
+    best[key].accuracy = Math.max(best[key].accuracy, r.accuracy);
+    best[key].count += 1;
+  }
+  const isBest = r => { const b = best[r.benchmark + "|" + r.selection]; return b.count > 1 && r.accuracy === b.accuracy; };
   const ordered = [...configurations.values()].sort((x, y) =>
     (x.sample.reference - y.sample.reference) || configurationName(x.sample).localeCompare(configurationName(y.sample)));
   target.append(el("div", { class: "table-wrap" }, el("table", {},
@@ -264,7 +273,7 @@ function renderMatrix(rows) {
       benchmarks.map(b => {
         const r = c.cells[b];
         if (!r) return el("td", { class: "num muted" }, "–");
-        return el("td", { class: "num" + (r.accuracy === best[b] ? " best" : ""), title: tooltip(r) },
+        return el("td", { class: "num" + (isBest(r) ? " best" : ""), title: tooltip(r) },
           percent(r.accuracy), el("div", { class: "muted small" }, r.selection));
       })))))));
 }
@@ -281,7 +290,7 @@ function renderSpeed(points) {
   target.replaceChildren();
   if (!points.length) { target.append(empty(DATA.speed.length ? L.no_data : L.no_results)); return; }
   const levels = unique(points.map(s => s.concurrency)).sort((a, b) => a - b);
-  const top = Math.max(...points.map(s => s.tokens_per_second)) * 1.15;
+  const top = Math.max(1, ...points.map(s => s.tokens_per_second)) * 1.15;
   const series = new Map();
   for (const s of points) {
     const key = [s.runtime, s.model, s.machine].join("|");
@@ -295,13 +304,13 @@ function renderSpeed(points) {
       el("h3", {}, level + " " + L.concurrency),
       [...series.values()].filter(x => x.at[level]).map(x => {
         const s = x.at[level];
-        const c = DATA.colors.runtimes[s.runtime] || DATA.colors.other;
+        const c = runtimeColor(s.runtime);
         return el("div", { class: "bar-row", title: name(s) + "\n" + L.data + ": " + s.date },
           el("div", { class: "bar-name" }, el("span", { class: "dot", style: "background:" + c }), name(s)),
           el("div", { class: "bar-track" },
             el("div", { class: "bar", style: `width:${s.tokens_per_second / top * 100}%;background:${c}` }),
             el("span", { class: "bar-value", style: `left:${s.tokens_per_second / top * 100}%` },
-              number(s.tokens_per_second, 1) + " tok/s")));
+              number(s.tokens_per_second, 1) + " " + L.tokens_unit)));
       }))),
     el("div", { class: "muted small" }, L.tokens_per_second + " · " + L.data + ": " + dayRange(points.map(s => s.date)))));
 }
@@ -309,11 +318,13 @@ function renderSpeed(points) {
 function renderMachines() {
   const target = document.getElementById("machines");
   target.replaceChildren();
-  if (!DATA.machines.length) { target.append(empty(L.no_results)); return; }
+  // A machine with only speed or feature results has no chip, so it is never filtered out.
+  const machines = DATA.machines.filter(m => !DATA.rows.some(r => r.machine === m.id) || chosen.machine.has(m.id));
+  if (!machines.length) { target.append(empty(DATA.machines.length ? L.no_data : L.no_results)); return; }
   const cell = v => el("td", {}, v === null || v === undefined ? "–" : v);
   target.append(el("div", { class: "table-wrap" }, el("table", {},
     el("thead", {}, el("tr", {}, [L.machine, L.gpu, L.cpu, L.memory, L.os, L.tier].map(h => el("th", {}, h)))),
-    el("tbody", {}, DATA.machines.map(m => el("tr", {},
+    el("tbody", {}, machines.map(m => el("tr", {},
       cell(m.id), cell(m.gpu), cell(m.cpu), cell(m.memory_gb === null ? null : m.memory_gb + " GB"), cell(m.os), cell(m.tier)))))));
 }
 
@@ -334,6 +345,7 @@ function update() {
   renderByBenchmark(rows);
   renderMatrix(rows);
   renderSpeed(speed);
+  renderMachines();
   renderNotes(rows, speed);
   writeHash();
 }
@@ -351,7 +363,6 @@ document.getElementById("matrix-note").textContent = L.matrix_note;
 document.getElementById("speed-title").textContent = L.speed;
 document.getElementById("machines-title").textContent = L.machines;
 readHash();
-renderMachines();
 update();
 </script>
 </body>

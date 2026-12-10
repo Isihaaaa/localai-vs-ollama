@@ -155,3 +155,17 @@ def test_no_results_still_builds_a_page(tmp_path: Path) -> None:
 
     data = _embedded_data(path.read_text(encoding="utf-8"))
     assert data["rows"] == [] and data["speed"] == [] and data["machines"] == []
+
+
+def test_the_newest_machine_description_is_found_across_time_zones(tmp_path: Path) -> None:
+    # 23:00 at UTC+02:00 is 21:00 UTC, earlier than 22:00 UTC, though its text sorts later.
+    early = _benchmark_run(started_at="2026-12-07T23:00:00+02:00")
+    late = _benchmark_run(started_at="2026-12-07T22:00:00+00:00")
+    early["machine"] |= {"cpu": "early", "gpus": [{"name": "GPU", "vram_mb": "16 GB"}]}
+    late["machine"] |= {"cpu": "late"}
+    _write(tmp_path, MACHINE_ID, "early", early)
+    _write(tmp_path, MACHINE_ID, "late", late)
+
+    (machine,) = dashboard_data(load_results(tmp_path), "en")["machines"]
+
+    assert machine["cpu"] == "late"
