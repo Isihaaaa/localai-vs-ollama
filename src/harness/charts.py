@@ -20,6 +20,7 @@ from matplotlib.axes import Axes  # noqa: E402
 from matplotlib.figure import Figure  # noqa: E402
 
 from harness.chart_data import Configuration, Measurement, Results, SpeedMeasurement  # noqa: E402
+from harness.humaneval import LANGUAGES as HUMANEVAL_LANGUAGES  # noqa: E402
 
 # Categorical slots in fixed order (identity follows the entity, never its rank).
 RUNTIME_COLORS = {"localai": "#257de0", "ollama": "#f47230", "vllm": "#00b894"}
@@ -30,7 +31,11 @@ TEXT_SECONDARY = "#666666"
 GRID = "#e5e5e5"
 
 RUNTIME_NAMES = {"localai": "LocalAI", "ollama": "Ollama", "vllm": "vLLM"}
-BENCHMARK_NAMES = {"gsm8k": "GSM8K", "mmlu": "MMLU"}
+BENCHMARK_NAMES = {
+    "gsm8k": "GSM8K",
+    "mmlu": "MMLU",
+    **{language.benchmark: language.title for language in HUMANEVAL_LANGUAGES},
+}
 REFERENCE_NAMES = {
     "claude-sonnet-5-5": "Claude Sonnet 5.5",
     "claude-haiku-5-5": "Claude Haiku 5.5",
@@ -187,7 +192,10 @@ def _has_vllm(measurements: Sequence[Measurement]) -> bool:
 
 
 def _benchmarks(measurements: Sequence[Measurement]) -> list[str]:
-    return list(dict.fromkeys(m.configuration.benchmark for m in measurements))
+    """The Benchmarks measured, in ``BENCHMARK_NAMES`` order (HumanEval's languages together), others after them."""
+    known = list(BENCHMARK_NAMES)
+    measured = dict.fromkeys(m.configuration.benchmark for m in measurements)
+    return sorted(measured, key=lambda b: known.index(b) if b in known else len(known))
 
 
 # --- figures ----------------------------------------------------------------------------------

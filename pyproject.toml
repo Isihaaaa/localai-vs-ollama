@@ -8,6 +8,7 @@ dependencies = [
     "httpx>=0.27",
     "matplotlib>=3.11.2",
     "psutil>=5.9",
+    "pyarrow>=26.0.1",
     "qrcode>=8.2",
     "starlette>=1.10.0",
     "textual>=8.2.8",

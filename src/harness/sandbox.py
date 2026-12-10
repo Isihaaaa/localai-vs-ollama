@@ -1,4 +1,4 @@
-"""Running generated code in isolation: a fresh Docker container per program (#6).
+"""Running generated code in isolation: a fresh Docker container per program (#6, #7).
 
 The container has no network, no capabilities, a read-only file system (a small
 ``/tmp`` aside), limited memory, CPU and processes, and a time limit. A broken
@@ -6,10 +6,12 @@ or hanging solution therefore ends as a ``failed`` or ``timeout`` verdict; it
 cannot crash or stall the run, nor touch the machine. The program is passed on
 stdin, so nothing is mounted from the host.
 
-The image is ``docker/humaneval-sandbox``: Python with numpy, built once
-(``ensure_image``) and then used offline.
+The default image is ``docker/humaneval-sandbox``: Python with numpy. Every
+other HumanEval language brings its own image and command (``humaneval.Language``).
+An image is built once (``ensure_image``) and then used offline.
 """
 
+import re
 import subprocess
 import threading
 import time
@@ -21,7 +23,7 @@ from typing import IO, Literal, Protocol
 
 from harness.runtimes import RuntimeUnavailable
 
-IMAGE = "localai-vs-ollama/humaneval-sandbox:1"
+IMAGE = "localai-vs-ollama/humaneval-sandbox:2"
 """Bump the tag when the Dockerfile changes, so every machine rebuilds it."""
 DEFAULT_TIME_LIMIT_SECONDS = 30.0
 """Per program, all its tests together; the slowest canonical HumanEval+ solution needs about 10 s."""
@@ -35,6 +37,7 @@ _CONTAINER_GRACE_SECONDS = 60.0
 _DETAIL_BYTES = 2000
 
 Status = Literal["passed", "failed", "timeout"]
+_ERROR_LINE = re.compile(r"error|exception|assertion failed", re.IGNORECASE)
 
 
 class SandboxUnavailable(RuntimeUnavailable):
@@ -59,11 +62,19 @@ class Verdict:
         return self.status == "passed"
 
     def label(self) -> str:
-        """One short line for the journal: ``passed``, ``timeout`` or ``failed: <last error line>``."""
+        """One short line for the journal: ``passed``, ``timeout`` or ``failed: <error line>``.
+
+        The error line is the last unindented line that names an error, exception
+        or failed assertion (a compiler's message, Python's ``AssertionError``, the
+        JVM's ``Exception in thread``), not a stack frame or a source excerpt after
+        it; failing that, the last line.
+        """
         if self.status != "failed":
             return self.status
-        lines = [line.strip() for line in self.detail.splitlines() if line.strip()]
-        return f"failed: {lines[-1][:200]}" if lines else "failed"
+        lines = [line.rstrip() for line in self.detail.splitlines() if line.strip()]
+        errors = [line for line in lines if not line[0].isspace() and _ERROR_LINE.search(line)]
+        chosen = (errors or lines or [""])[-1].strip()
+        return f"failed: {chosen[:200]}" if chosen else "failed"
 
 
 class Sandbox(Protocol):

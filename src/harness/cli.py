@@ -1,4 +1,4 @@
-"""Command line entry point: ``uv run harness doctor`` / ``skeleton`` / ``gsm8k`` / ``mmlu`` / ``humaneval-python`` / ``reference`` / ``features`` / ``speed`` / ``charts`` / ``offline-check`` / ``watch``."""
+"""Command line entry point: ``uv run harness doctor`` / ``skeleton`` / ``gsm8k`` / ``mmlu`` / ``humaneval-python`` / ``humaneval-kotlin`` / ``humaneval-csharp`` / ``humaneval-typescript`` / ``reference`` / ``features`` / ``speed`` / ``charts`` / ``offline-check`` / ``watch``."""
 
 import argparse
 import json
@@ -33,7 +33,6 @@ from harness.runtimes import (
 from harness.models import CORE_MODEL, MODELS, Model
 from harness.results import stamp
 from harness.sampling import VENDOR
-from harness.sandbox import DockerSandbox
 from harness.selection import select_problems
 from harness.skeleton import run_skeleton
 
@@ -71,8 +70,26 @@ class _Benchmark:
         return {"metric": self.metric, **self.settings}
 
 
-# One fresh container per HumanEval+ solution (#6).
-SANDBOX = DockerSandbox()
+def _humaneval(language: humaneval.Language, item_estimate_seconds: dict[ThinkingMode, float]) -> _Benchmark:
+    """HumanEval in one language: one fresh container of the language's sandbox per solution (#6, #7)."""
+    sandbox = language.sandbox()
+
+    def load(path: Path, indices: list[int]) -> Sequence[BenchmarkQuestion]:
+        return humaneval.load_problems(path, indices, sandbox, language)
+
+    return _Benchmark(
+        language.benchmark,
+        language.title,
+        language.ensure_split,
+        humaneval.count_problems,
+        load,
+        item_estimate_seconds,
+        metric="pass@1",
+        prepare=lambda: sandbox.ensure_image(REPO_ROOT / "docker" / language.docker_dir),
+        scoring_phase="test execution",
+        settings={"sandbox": sandbox.describe()},
+    )
+
 
 BENCHMARKS = {
     b.name: b
@@ -94,19 +111,12 @@ BENCHMARKS = {
             mmlu.load_questions,
             {ThinkingMode.ON: 90.0, ThinkingMode.OFF: 20.0},
         ),
-        # A guess until measured: a function's worth of code, plus a few seconds of tests.
-        _Benchmark(
-            humaneval.NAME,
-            "HumanEval+ (Python)",
-            humaneval.ensure_test_split,
-            humaneval.count_problems,
-            lambda path, indices: humaneval.load_problems(path, indices, SANDBOX),
-            {ThinkingMode.ON: 120.0, ThinkingMode.OFF: 25.0},
-            metric="pass@1",
-            prepare=lambda: SANDBOX.ensure_image(REPO_ROOT / "docker" / "humaneval-sandbox"),
-            scoring_phase="test execution",
-            settings={"sandbox": SANDBOX.describe()},
-        ),
+        # A guess until measured: a function's worth of code, plus a few seconds of tests;
+        # Kotlin adds about 8 s of compiling.
+        _humaneval(humaneval.PYTHON, {ThinkingMode.ON: 120.0, ThinkingMode.OFF: 25.0}),
+        _humaneval(humaneval.KOTLIN, {ThinkingMode.ON: 130.0, ThinkingMode.OFF: 35.0}),
+        _humaneval(humaneval.CSHARP, {ThinkingMode.ON: 120.0, ThinkingMode.OFF: 25.0}),
+        _humaneval(humaneval.TYPESCRIPT, {ThinkingMode.ON: 120.0, ThinkingMode.OFF: 25.0}),
     ]
 }
 

@@ -117,6 +117,33 @@ asks the model to complete each of the 164 HumanEval problems and runs its code 
 - **Scoring is generative** ([ADR-0001](docs/adr/0001-generative-scoring-for-all-benchmarks.md)): the prompt shows the function's signature and docstring and asks for the complete function in one ```` ```python ```` block. The harness takes the last code block that defines the function (so a usage example after it, or an earlier attempt, does not count), else the last code block, never code from the thinking. The code goes after the problem's own prompt, so its imports and helper functions are there. An answer with no code is *unparseable*. The journal keeps each answer's verdict (`passed`, `timeout`, or `failed:` and the last error line) as its extracted answer.
 - **One repaired test:** in the release, HumanEval/32 (`find_zero`) calls its checker with the arguments swapped, so no solution, not even the canonical one, can pass. The harness repairs it when it converts the release: the candidate still runs on all 886 inputs, but its root is checked (|poly(x)| ≤ 1e-4) only on the 293 inputs whose coefficients are within the original HumanEval's range of ±10. On EvalPlus's extreme inputs (coefficients up to ~2·10⁹) no double-precision root meets that bound, the canonical solution's included. The other 163 canonical solutions pass the release's tests unchanged in the sandbox, the slowest in about 10 s.
 - **In the Run monitor** each problem shows the phases *generation* and *test execution*, and the settings name the metric and the sandbox.
+- **The sandbox image is pinned:** `docker/humaneval-sandbox` starts from Python 3.12.16 by digest with numpy 2.2.6, tagged `localai-vs-ollama/humaneval-sandbox:2`.
+
+### HumanEval in Kotlin, C# and TypeScript
+
+```powershell
+uv run harness humaneval-kotlin --runtime localai --thinking off
+```
+```powershell
+uv run harness humaneval-csharp --runtime localai --thinking off
+```
+```powershell
+uv run harness humaneval-typescript --runtime localai --thinking off
+```
+
+ask the same HumanEval problems in the firm's languages, each its own Benchmark with its own result file next to `humaneval-python`'s, and work exactly like it: the same options, journal, resume, sandbox isolation and limits, end marker, phases in the Run monitor and **pass@1** as each Runtime's `accuracy`. A problem counts as solved only if its program compiles and every test passes; a compile or type error counts as wrong, like a failing test. `harness reference humaneval-kotlin` (and the others) asks a Reference model the same way, and `harness charts` draws every language as its own panel after Python.
+
+| Benchmark | Problems | Source (pinned revision, checked by sha256) | Toolchain in the sandbox (base image pinned by digest) | Time limit |
+|---|---|---|---|---|
+| `humaneval-kotlin` | 161 | [JetBrains/Kotlin_HumanEval](https://huggingface.co/datasets/JetBrains/Kotlin_HumanEval) | Kotlin 2.5.0 compiler (checked by sha256) on Temurin JDK 21.0.13 | 60 s |
+| `humaneval-csharp` | 158 | [MultiPL-E](https://huggingface.co/datasets/nuprl/MultiPL-E) `humaneval-cs` | .NET SDK 10.0.405, C# `latest`, `DEBUG` defined | 30 s |
+| `humaneval-typescript` | 159 | [MultiPL-E](https://huggingface.co/datasets/nuprl/MultiPL-E) `humaneval-ts` | TypeScript 7.0.2 on Node.js 24.24.0, type-checked as MultiPL-E does (`--strict false`) | 30 s |
+
+- **Splits:** on first use the harness downloads the dataset's Parquet file at a pinned revision, refuses it if its sha256 differs, and keeps it as `data/humaneval-LANGUAGE/test.jsonl`, ordered by HumanEval number with the task id `HumanEval/N`. Kotlin_HumanEval leaves out HumanEval/32, 38 and 50 (find_zero, decode_cyclic, decode_shift) and numbers the rest on over the gaps (its `HumanEval_kotlin/50` is HumanEval/53, `add`): the harness gives each problem its HumanEval number back as its task id. MultiPL-E could not translate the tests of a few problems (C#: 32, 38, 50, 103, 125, 137; TypeScript: 32, 38, 50, 137, 148). So outside Python a problem's index is its position in the split, and the task id `HumanEval/N` is what names the same problem across languages.
+- **Toolchain images:** `docker/humaneval-kotlin`, `docker/humaneval-csharp` and `docker/humaneval-typescript`, tagged `localai-vs-ollama/humaneval-LANGUAGE:1` and built on first use (it needs the internet once). Each has a `run-solution` script that compiles the program from stdin in `/tmp` and runs it. Compiling counts in the time limit: kotlinc takes about 8 s on the sandbox's one CPU, hence Kotlin's 60 s; C# calls the compiler directly, without MSBuild, about 1 s; TypeScript about 0.5 s. All 161 canonical Kotlin solutions pass in the sandbox; MultiPL-E has no canonical solutions, so for C# and TypeScript every problem's program was checked to compile with its tests.
+- **What the program is:** the prompt shows the problem's own prompt and asks for the complete function (C#: the complete class `Problem`) in one ```` ```kotlin ````, ```` ```csharp ```` or ```` ```typescript ```` block, without a `main` or tests. Kotlin and TypeScript: the solution, then the problem's tests (Kotlin's `main`, TypeScript's `test()`). C#: the problem's `using` directives and the answer's own, the answer's class as one part of `partial class Problem`, and the tests' `Main` as its other part, so the tests call the method as written; a method without its class is put into one. An answer with only the function's body continues the prompt's signature. The marker is printed after the last test.
+- **One repair for C#:** MultiPL-E's C# tests compare results with `Equals`, which compares a `List` or `Dictionary` by reference, so the 45 problems that return one could never pass, not even with a correct solution. The harness rewrites each `Debug.Assert(actual.Equals(expected))` into an element-by-element comparison of collections and tuples (`HarnessEquality.Same`, added to every C# program) when it converts the split, and refuses a split whose comparisons have another shape. Kotlin's tests compare lists by value already; TypeScript's use `assert.deepEqual`.
+- **Code in another language does not count:** only code blocks tagged with the language (or untagged) are read, so a Python sketch before the Kotlin answer is ignored, and an answer with Python code alone is *unparseable*. The journal's verdict is the error line that matters (the compiler's message, the failed assertion or exception), not the stack frame after it.
 
 ### A second Model: gpt-oss-20b
 
