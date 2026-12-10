@@ -222,6 +222,18 @@ builds static images from `results/` only, with Hungarian labels, into `docs/cha
 - Reference results are read from `results/reference/`, speed measurements from `kind: speed-run` files (one entry per Runtime and concurrency level: `runtime`, `concurrency`, `tokens_per_second`).
 - `--machine-id` limits the local runs to one machine.
 
+### Dashboard
+
+```powershell
+uv run harness dashboard
+```
+
+builds the interactive dashboard from `results/` only, with Hungarian labels, as one self-contained page: [docs/dashboard/index.html](docs/dashboard/index.html) (`--lang en` writes [docs/dashboard/en/index.html](docs/dashboard/en/index.html), `--out` another folder). Open it straight from disk: it needs no server and no internet, and can be sent around as one file. Re-run it after new results are merged, the same as `harness charts`.
+
+- It shows the same Measurements as the charts (one per configuration, from its largest problem selection), from every machine side by side with the Reference models.
+- Filters for Benchmark, Model, Runtime (or Reference model), Thinking mode and machine, and a metric switch: accuracy, truncated answers or time per question. The filters are kept in the address (`#thinking=off&metric=seconds`), so a view can be shared as a link to the same file.
+- Sections: bars per Benchmark (hover a bar for its selection, counts and date), a table of every configuration's accuracy across the Benchmarks with the best in each column highlighted, speed at each concurrency level, and the machines' descriptions (GPU, CPU, memory, OS, Hardware tier) from their newest result file.
+
 ### Watching a run: the Run monitor
 
 ```powershell

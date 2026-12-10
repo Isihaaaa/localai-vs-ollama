@@ -1,4 +1,4 @@
-"""Command line entry point: ``uv run harness doctor`` / ``skeleton`` / ``gsm8k`` / ``mmlu`` / ``humaneval-python`` / ``humaneval-kotlin`` / ``humaneval-csharp`` / ``humaneval-typescript`` / ``reference`` / ``features`` / ``speed`` / ``charts`` / ``offline-check`` / ``watch``."""
+"""Command line entry point: ``uv run harness doctor`` / ``skeleton`` / ``gsm8k`` / ``mmlu`` / ``humaneval-python`` / ``humaneval-kotlin`` / ``humaneval-csharp`` / ``humaneval-typescript`` / ``reference`` / ``features`` / ``speed`` / ``charts`` / ``dashboard`` / ``offline-check`` / ``watch``."""
 
 import argparse
 import json
@@ -162,6 +162,13 @@ def main(argv: list[str] | None = None) -> int:
         "--out", type=Path, help="Output folder (default: docs/charts, or docs/charts/en with --lang en)"
     )
     charts.add_argument("--machine-id", help="Chart only this machine's local runs (default: every machine)")
+    dashboard = commands.add_parser(
+        "dashboard", help="Interactive dashboard (one offline HTML page) from results/ only"
+    )
+    dashboard.add_argument("--lang", choices=["hu", "en"], default="hu", help="Label language (default: hu)")
+    dashboard.add_argument(
+        "--out", type=Path, help="Output folder (default: docs/dashboard, or docs/dashboard/en with --lang en)"
+    )
     commands.add_parser(
         "offline-check",
         help="Prove the offline stack's containers cannot reach the internet (docker-compose.offline.yml)",
@@ -184,6 +191,8 @@ def main(argv: list[str] | None = None) -> int:
         return _doctor(args)
     if args.command == "charts":
         return _charts(args)
+    if args.command == "dashboard":
+        return _dashboard(args)
     if args.command == "watch":
         return _watch(args)
     if args.command == "speed":
@@ -349,6 +358,16 @@ def _charts(args: argparse.Namespace) -> int:
     written = build_charts(results, out_dir, LANGUAGES[args.lang])
     for name, path in written.items():
         print(f"{name}: {_shown(path) if path else 'skipped, no data yet'}")
+    return 0
+
+
+def _dashboard(args: argparse.Namespace) -> int:
+    from harness.chart_data import load_results
+    from harness.dashboard import build_dashboard
+
+    out_dir = args.out or (REPO_ROOT / "docs" / "dashboard" / ("" if args.lang == "hu" else args.lang))
+    path = build_dashboard(load_results(REPO_ROOT / "results"), out_dir, args.lang)
+    print(f"Dashboard written to {_shown(path)}; open it in a browser, no server needed")
     return 0
 
 
