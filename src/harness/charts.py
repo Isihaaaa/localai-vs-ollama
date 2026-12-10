@@ -19,7 +19,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.axes import Axes  # noqa: E402
 from matplotlib.figure import Figure  # noqa: E402
 
-from harness.chart_data import Configuration, Measurement, Results, SpeedMeasurement  # noqa: E402
+from harness.chart_data import Configuration, Measurement, Results, SpeedMeasurement, newest_speed  # noqa: E402
 from harness.humaneval import LANGUAGES as HUMANEVAL_LANGUAGES  # noqa: E402
 
 # Categorical slots in fixed order (identity follows the entity, never its rank).
@@ -336,19 +336,15 @@ def _thinking(measurements: Sequence[Measurement], labels: Labels) -> Figure | N
 
 
 def _speed(speed: Sequence[SpeedMeasurement], labels: Labels) -> Figure | None:
-    newest: dict[tuple[str, str, int, str | None], SpeedMeasurement] = {}
-    for s in speed:
-        key = (s.runtime, s.model, s.concurrency, s.machine_id)
-        if key not in newest or s.started_at > newest[key].started_at:
-            newest[key] = s
+    newest = newest_speed(speed)
     if not newest:
         return None
     series: dict[tuple[str, str], list[SpeedMeasurement]] = {}
-    for s in newest.values():
+    for s in newest:
         series.setdefault((s.runtime, s.model), []).append(s)
     figure, (ax,) = _figure(1, 1, height=5.2, width=9.5)
     _style(ax)
-    levels = sorted({s.concurrency for s in newest.values()})
+    levels = sorted({s.concurrency for s in newest})
     for (runtime, model), points in sorted(series.items()):
         points.sort(key=lambda s: s.concurrency)
         xs = [s.concurrency for s in points]
@@ -365,9 +361,9 @@ def _speed(speed: Sequence[SpeedMeasurement], labels: Labels) -> Figure | None:
     ax.set_xlabel(labels.concurrency_axis, color=TEXT_SECONDARY, fontsize=9.5)
     ax.set_ylabel(labels.speed_axis, color=TEXT_SECONDARY, fontsize=9.5)
     ax.legend(frameon=False, fontsize=9, loc="upper left")
-    days = sorted({s.started_at.date() for s in newest.values()})
+    days = sorted({s.started_at.date() for s in newest})
     note = f"{labels.data}: {_day_range(days)}"
-    if any(s.runtime == "vllm" for s in newest.values()):
+    if any(s.runtime == "vllm" for s in newest):
         note += "\n" + labels.vllm_caveat
     return _finish(figure, labels.speed_title, note)
 
