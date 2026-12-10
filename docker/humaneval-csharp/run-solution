@@ -1,0 +1,8 @@
+#!/bin/sh
+# Compiles the C# program on stdin and runs it. A compile error fails it like a failing test;
+# a failed Debug.Assert ends the program (DEBUG is defined).
+set -e
+cd /tmp
+cat > solution.cs
+dotnet exec /opt/sandbox/csc.dll -noconfig @/opt/sandbox/csc.rsp -out:solution.dll solution.cs 1>&2
+exec dotnet exec --runtimeconfig /opt/sandbox/solution.runtimeconfig.json solution.dll

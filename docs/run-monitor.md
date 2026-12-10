@@ -6,14 +6,14 @@ The harness side is `src/harness/measurement_session.py` (`MeasurementSession`),
 
 ## Model
 
-- A **Measurement session** is one start: one `harness gsm8k`, `mmlu`, `humaneval-python`, `reference`, `speed` or `features` command now, a Run preset later. A resumable kind of work (`gsm8k`, `mmlu`, `humaneval-python`, `reference`) stays the same session across interruptions and resumes: starting the same command again appends to the same files. Work that is not resumed (`speed`, `features`) starts a new session each time, and its `command` starts it again from the beginning.
+- A **Measurement session** is one start: one `harness gsm8k`, `mmlu`, `humaneval-python` (or `-kotlin`, `-csharp`, `-typescript`), `reference`, `speed` or `features` command now, a Run preset later. A resumable kind of work (`gsm8k`, `mmlu`, the `humaneval-*` languages, `reference`) stays the same session across interruptions and resumes: starting the same command again appends to the same files. Work that is not resumed (`speed`, `features`) starts a new session each time, and its `command` starts it again from the beginning.
 - A session has one or more **Run configurations**, each with its ordered **Work items**. A Work item is the smallest step that is retried and resumed on its own: a question, a HumanEval problem, a speed sample, a feature check.
 - A Work item may report **phases** (generation → test execution; tool calls 12/50). The monitor shows them on the running item only; they are not steps of their own.
-- **Metrics** are an open bag per Work item. The monitor draws them generically: booleans are counted (`correct`, `truncated`, `reasoned`), numbers are summed (`prompt_tokens`, `completion_tokens`, `tool_calls`, `cost_usd`). A few names mean more: `correct` gives accuracy, `completion_tokens` over the item's `seconds` gives tok/s (over its `generation_seconds` metric instead, when the item does more than generate, such as HumanEval+ running its tests), and `cost_usd` turns on the API cost panel.
+- **Metrics** are an open bag per Work item. The monitor draws them generically: booleans are counted (`correct`, `truncated`, `reasoned`), numbers are summed (`prompt_tokens`, `completion_tokens`, `tool_calls`, `cost_usd`). A few names mean more: `correct` gives accuracy, `completion_tokens` over the item's `seconds` gives tok/s (over its `generation_seconds` metric instead, when the item does more than generate, such as HumanEval running its tests), and `cost_usd` turns on the API cost panel.
 
 ## Files
 
-All under `runs/MACHINE_ID/SESSION_ID/session/` (git-ignored, like the rest of `runs/`). For `gsm8k`, `mmlu`, `humaneval-python` and `reference` the session id is the run id, so the folder sits next to the run's journal and raw responses (Reference model runs under `runs/reference/`). For `speed` and `features` it is the start time and the kind, e.g. `20261212T220000Z-speed`. Timestamps are ISO 8601 with a time zone.
+All under `runs/MACHINE_ID/SESSION_ID/session/` (git-ignored, like the rest of `runs/`). For `gsm8k`, `mmlu`, the `humaneval-*` languages and `reference` the session id is the run id, so the folder sits next to the run's journal and raw responses (Reference model runs under `runs/reference/`). For `speed` and `features` it is the start time and the kind, e.g. `20261212T220000Z-speed`. Timestamps are ISO 8601 with a time zone.
 
 ### `plan.json`: the Run plan
 
@@ -69,11 +69,11 @@ One JSON object per line, appended, each with `t` and `type`. A line cut short b
 | `item_started` | `configuration`, `item` | The running item; its elapsed time counts from here. |
 | `item_phase` | `configuration`, `item`, `phase`, optional `done`, `total` | A phase of the running item. |
 | `item_retried` | `configuration`, `item`, `attempt`, `reason`, `wait_seconds` | One failed attempt, retried after the wait. |
-| `item_finished` | `configuration`, `item`, `seconds`, `metrics`, optional `from_journal` | The item has a result. `seconds` is the item's own work time, without retries and waits: for HumanEval+, generation and test execution. |
+| `item_finished` | `configuration`, `item`, `seconds`, `metrics`, optional `from_journal` | The item has a result. `seconds` is the item's own work time, without retries and waits: for HumanEval, generation and test execution (compiling included). |
 | `item_failed` | `configuration`, `item`, `error`, `attempts` | The item kept failing; the session goes on. |
 | `runtime_unreachable` | `runtime`, `error`, `wait_seconds` | A Runtime did not answer; the harness retries. |
 | `rate_limited` | `configuration`, `seconds` | A wait caused by an API rate limit (Reference model runs). |
-| `session_ended` | `reason`, optional `detail`, `result` | `completed`, `interrupted` (Ctrl+C), `runtime_lost` (a Runtime, or HumanEval+'s code sandbox, stayed unreachable) or `crashed`. |
+| `session_ended` | `reason`, optional `detail`, `result` | `completed`, `interrupted` (Ctrl+C), `runtime_lost` (a Runtime, or HumanEval's code sandbox, stayed unreachable) or `crashed`. |
 
 The latest `item_finished` or `item_failed` of an item counts. `from_journal: true` marks items finished before the contract existed, reported once when such a run resumes: they count as done, but not as measured item times.
 
@@ -99,14 +99,14 @@ The result file gets a summary of the samples as `machine_state`: the number of 
 5. Never let a contract write stop the work: `MeasurementSession` already reports a failed write once and goes on.
 6. Keep resuming compatible: the run id and existing journal records never change because of the contract.
 
-`run_benchmark` (`src/harness/benchmark_run.py`) does all of this for `gsm8k`, `mmlu`, `humaneval-python` and `reference`, and is the example to follow for resumable work. `speed` and `features` show the shorter form for work that is not resumed: the command builds the Run plan with the module's `plan()`, opens the session with `MeasurementSession.start`, wraps the work in `session.running(sampler, lost=...)`, which writes `interrupted`, `runtime_lost` or `crashed` when it stops early, and writes `completed` once the result file is written.
+`run_benchmark` (`src/harness/benchmark_run.py`) does all of this for `gsm8k`, `mmlu`, the `humaneval-*` languages and `reference`, and is the example to follow for resumable work. `speed` and `features` show the shorter form for work that is not resumed: the command builds the Run plan with the module's `plan()`, opens the session with `MeasurementSession.start`, wraps the work in `session.running(sampler, lost=...)`, which writes `interrupted`, `runtime_lost` or `crashed` when it stops early, and writes `completed` once the result file is written.
 
 ## What each kind of work reports
 
 | Kind | Run configuration | Work items | Metrics |
 |---|---|---|---|
 | `gsm8k`, `mmlu` | a Runtime | the questions, by index | `correct`, `truncated`, `reasoned`, `unparseable`, `prompt_tokens`, `completion_tokens`, `attempts` |
-| `humaneval-python` | a Runtime | the problems, by HumanEval number | as above; `correct` means every test passed, so accuracy is pass@1. Each item reports the phases `generation` and `test execution` (`run_benchmark`'s `scoring_phase`); the settings add `metric` and `sandbox`. |
+| `humaneval-python`, `humaneval-kotlin`, `humaneval-csharp`, `humaneval-typescript` | a Runtime | the problems, by their index in the language's split (the HumanEval number for Python and Kotlin) | as above; `correct` means the program compiled and every test passed, so accuracy is pass@1. Each item reports the phases `generation` and `test execution` (`run_benchmark`'s `scoring_phase`); the settings add `metric` and `sandbox` (the language's image, with its version tag, and time limit). |
 | `reference` | `claude-api` | the questions, by index | as above, plus `cost_usd`; the plan's settings carry the prices and their date (`prices_as_of`), from `src/harness/reference_prices.toml`. A retry after HTTP 429 is also a `rate_limited` wait. |
 | `speed` | a Runtime | `load-1`…`load-3` (each with a `model_loaded` event), `warm-up`, then `xC-N`: round N at concurrency C | `requests`, `completion_tokens` (all of the round's requests, so tok/s is the round's aggregate throughput) |
 | `features` | a Runtime | one per probed feature (`openai_api`, `tool_calling`, …) | `works`, `partial` (neither: not supported) |

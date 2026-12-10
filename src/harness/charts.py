@@ -30,7 +30,14 @@ TEXT_SECONDARY = "#666666"
 GRID = "#e5e5e5"
 
 RUNTIME_NAMES = {"localai": "LocalAI", "ollama": "Ollama", "vllm": "vLLM"}
-BENCHMARK_NAMES = {"gsm8k": "GSM8K", "mmlu": "MMLU"}
+BENCHMARK_NAMES = {
+    "gsm8k": "GSM8K",
+    "mmlu": "MMLU",
+    "humaneval-python": "HumanEval+ (Python)",
+    "humaneval-kotlin": "HumanEval (Kotlin)",
+    "humaneval-csharp": "HumanEval (C#)",
+    "humaneval-typescript": "HumanEval (TypeScript)",
+}
 REFERENCE_NAMES = {
     "claude-sonnet-5-5": "Claude Sonnet 5.5",
     "claude-haiku-5-5": "Claude Haiku 5.5",
@@ -187,7 +194,10 @@ def _has_vllm(measurements: Sequence[Measurement]) -> bool:
 
 
 def _benchmarks(measurements: Sequence[Measurement]) -> list[str]:
-    return list(dict.fromkeys(m.configuration.benchmark for m in measurements))
+    """The Benchmarks measured, in ``BENCHMARK_NAMES`` order (HumanEval's languages together), others after them."""
+    known = list(BENCHMARK_NAMES)
+    measured = dict.fromkeys(m.configuration.benchmark for m in measurements)
+    return sorted(measured, key=lambda b: known.index(b) if b in known else len(known))
 
 
 # --- figures ----------------------------------------------------------------------------------

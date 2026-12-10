@@ -1,0 +1,7 @@
+#!/bin/sh
+# Compiles the Kotlin program on stdin and runs it. A compile error fails it like a failing test.
+set -e
+cd /tmp
+cat > solution.kt
+kotlinc solution.kt -nowarn -include-runtime -d solution.jar 1>&2
+exec java -Xss8m -jar solution.jar

@@ -101,7 +101,7 @@ The read-only live view of this machine's running and past Measurement sessions 
 _Avoid_: progress bar, dashboard (that is the cross-session analysis of #21)
 
 **Measurement session** (HU: mérési alkalom):
-One start of measurements: one `harness gsm8k` (or `mmlu`, `humaneval-python`, `reference`, `speed`, `features`) command, or a Run preset. It stays the same session across interruptions and resumes.
+One start of measurements: one `harness gsm8k` (or `mmlu`, `humaneval-python`, `humaneval-kotlin`, `humaneval-csharp`, `humaneval-typescript`, `reference`, `speed`, `features`) command, or a Run preset. It stays the same session across interruptions and resumes.
 _Avoid_: run (alone), job, batch
 
 **Run plan** (HU: mérési terv):
@@ -205,7 +205,7 @@ flowchart TB
     subgraph cli["cli.py: commands"]
         doctor["doctor<br/>prerequisite checklist"]
         skeleton["skeleton<br/>one GSM8K problem"]
-        gsm8k["gsm8k / mmlu / humaneval-python<br/>resumable Runtime comparison"]
+        gsm8k["gsm8k / mmlu / humaneval-*<br/>resumable Runtime comparison"]
         watch["watch [--tui] [--lan]<br/>Run monitor, read-only"]
         presets["quick / standard / full<br/>Run presets"]:::planned
     end
@@ -213,8 +213,7 @@ flowchart TB
     subgraph modules["Modules"]
         machine["machine.py<br/>machine id, Platform,<br/>Hardware tier S/M/L/XL"]
         bench["gsm8k.py, mmlu.py, humaneval.py<br/>problems + prompt"]
-        sandbox["sandbox.py<br/>HumanEval+ tests in Docker,<br/>no network, time limit"]
-        otherbench["HumanEval<br/>Kotlin / C# / TS"]:::planned
+        sandbox["sandbox.py<br/>HumanEval tests in Docker,<br/>no network, time limit<br/>Python / Kotlin / C# / TS"]
         run["benchmark_run.py<br/>journal, resume, retries"]
         adapters["runtimes.py<br/>LocalAI / Ollama adapters<br/>load, chat, unload"]
         refadapter["Anthropic SDK adapter"]:::planned
@@ -241,7 +240,6 @@ flowchart TB
     session --> runs
     person -.-> presets
     presets -.-> gsm8k
-    presets -.-> otherbench
     doctor --> machine
     doctor --> adapters
     gsm8k --> bench
@@ -252,7 +250,7 @@ flowchart TB
     run --> adapters
     adapters -->|"HTTP, one Runtime at a time"| runtimes
     run --> scoring
-    otherbench -.-> refadapter
+    run -.-> refadapter
     refadapter -.-> claude
     claude -.-> reference
     run --> runs

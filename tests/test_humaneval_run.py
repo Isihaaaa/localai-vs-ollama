@@ -141,3 +141,52 @@ def test_an_items_time_includes_its_test_execution_but_its_generation_time_is_ke
     performance = by_runtime(json.loads(path.read_text(encoding="utf-8")))["localai"]["performance"]
     assert performance["generation_seconds"] == 5.0
     assert performance["scoring_seconds"] == 15.0
+
+
+def test_another_language_runs_the_same_way_and_writes_the_run_monitor_contract(tmp_path: Path) -> None:
+    # HumanEval in Kotlin (#7): its own Benchmark, the same resumable run, phases and Run plan.
+    from harness.humaneval import KOTLIN
+
+    class KotlinSandbox:
+        def run(self, program: str) -> Verdict:
+            index = int(program.split("fun f", 1)[1].split("(", 1)[0])
+            if f"= {2 * index}\n" not in program:
+                return Verdict("failed", 'Exception in thread "main" java.lang.Exception: test case 0 did not pass')
+            marker = program.rsplit('println("', 1)[1].split('")', 1)[0]
+            return Verdict("passed", output=f"{marker}\n")
+
+    kotlin = [
+        Problem(
+            index=i,
+            task_id=f"HumanEval/{i}",
+            signature=f"/** Question {i}: twice {i}. */\nfun f{i}(): Int {{\n",
+            entry_point=f"f{i}",
+            test=f'fun main() {{\n    if (f{i}() != {2 * i}) {{ throw Exception("test case 0 did not pass") }}\n}}\n',
+            sandbox=KotlinSandbox(),
+            language=KOTLIN,
+        )
+        for i in range(5)
+    ]
+    fake = FakeRuntimes()
+    for i in range(5):
+        fake.replies[i] = f"```kotlin\nfun f{i}(): Int = {2 * i + (i == 1)}\n```"
+
+    path = contract_run(
+        fake,
+        tmp_path,
+        problems=kotlin,
+        benchmark="humaneval-kotlin",
+        command="uv run harness humaneval-kotlin --start 0 --count 5",
+        scoring_phase="test execution",
+        extra_settings={"metric": "pass@1", "sandbox": KOTLIN.sandbox().describe()},
+    )
+
+    results = by_runtime(json.loads(path.read_text(encoding="utf-8")))
+    assert results["localai"]["accuracy"] == 0.8
+    plan = json.loads(next((tmp_path / "runs").rglob("plan.json")).read_text(encoding="utf-8"))
+    assert plan["kind"] == "humaneval-kotlin"
+    settings = plan["configurations"][0]["settings"]
+    assert settings["metric"] == "pass@1"
+    assert "humaneval-kotlin" in settings["sandbox"]
+    assert len(of_type(tmp_path, "item_phase")) == 20
+    assert len(of_type(tmp_path, "item_finished")) == 10

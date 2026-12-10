@@ -1,7 +1,7 @@
 """The Docker sandbox generated code runs in (#6). These tests run real containers.
 
 They are skipped where Docker or the sandbox image is missing; build the image with
-``docker build -t localai-vs-ollama/humaneval-sandbox:1 docker/humaneval-sandbox``.
+``docker build -t localai-vs-ollama/humaneval-sandbox:2 docker/humaneval-sandbox``.
 """
 
 import subprocess

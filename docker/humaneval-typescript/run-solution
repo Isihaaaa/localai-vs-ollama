@@ -1,0 +1,8 @@
+#!/bin/sh
+# Type-checks and compiles the TypeScript program on stdin, as MultiPL-E does, and runs it.
+# A type or compile error fails it like a failing test.
+set -e
+cd /tmp
+cat > solution.ts
+tsc --target es2022 --module commonjs --strict false --skipLibCheck --pretty false solution.ts 1>&2
+exec node solution.js
