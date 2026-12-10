@@ -1,0 +1,83 @@
+{
+  "schema_version": 6,
+  "kind": "benchmark-run",
+  "run_id": "humaneval-python-claude-sonnet-5-5-39fb3b2fed39",
+  "started_at": "2026-12-10T09:02:56.504075+00:00",
+  "model": "claude-sonnet-5-5",
+  "model_file": {
+    "name": "claude-sonnet-5-5",
+    "sha256": null
+  },
+  "thinking_mode": "on",
+  "reasoning_effort": "high",
+  "sampling": {
+    "profile": "vendor",
+    "temperature": 1.0,
+    "top_p": 1.0,
+    "presence_penalty": 0.0,
+    "top_k": 0,
+    "min_p": 0.0,
+    "repeat_penalty": 1.0,
+    "seed": 20261119
+  },
+  "context_window": 16384,
+  "benchmark": {
+    "name": "humaneval-python",
+    "questions": 50,
+    "selection": "subset-50"
+  },
+  "machine": {
+    "machine_id": "reference",
+    "os": "Windows 11 (10.0.26300)",
+    "cpu": "AMD Ryzen 9 5900HX with Radeon Graphics",
+    "memory_gb": 63,
+    "gpus": [
+      {
+        "name": "NVIDIA GeForce RTX 3080 Laptop GPU",
+        "vram_mb": 16384,
+        "driver": "591.44"
+      }
+    ],
+    "script_version": "0.1.0",
+    "script_commit": "6a103c1",
+    "platform": "windows-nvidia",
+    "runtime_path": "docker",
+    "model_memory_gb": 16.0,
+    "hardware_tier": "M",
+    "runtime_versions": {
+      "claude-api": "claude-sonnet-5-5 (Claude Sonnet 5.5, released 2026-09-28)"
+    }
+  },
+  "results": [
+    {
+      "runtime": "claude-api",
+      "answered": 50,
+      "correct": 46,
+      "failed": 0,
+      "unparseable": 0,
+      "unparseable_indices": [],
+      "retries": 0,
+      "truncated": 0,
+      "reasoned": 0,
+      "accuracy": 0.92,
+      "failures": [],
+      "raw_responses_sha256": "830d4274ec2c0b126dd68b88ab14e113ede0481e54b2c58aed1682a7620104ae",
+      "performance": {
+        "load_seconds": 0.0,
+        "generation_seconds": 104.685,
+        "scoring_seconds": 33.145,
+        "prompt_tokens": 10874,
+        "completion_tokens": 13132,
+        "tokens_per_second": 125.44
+      }
+    }
+  ],
+  "machine_state": {
+    "samples": 30,
+    "temperature_c": {
+      "mean": 51.9,
+      "max": 52.0
+    },
+    "thermal_throttling": false
+  }
+}
